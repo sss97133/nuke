@@ -1,4 +1,4 @@
--- Undo 20270101224500_fourbie_maple_affordable_sources: stop reading the three sites and take them off the board.
+-- Undo 20270102020000_fourbie_maple_affordable_sources: stop reading the three sites and take them off the board.
 -- The sources, their type map and the cars already landed stay, because observations point at them.
 BEGIN;
 SET LOCAL statement_timeout = '15s';

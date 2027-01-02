@@ -30,14 +30,15 @@
 import { runCraigslistCards } from "./cards.ts";
 import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
 import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
+import { isWaitingCardsFeed, readWaitingCards, type WaitingCardsReceipt } from "./waitingCards.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
 import { HAGERTY, hagertyArchivePage } from "../_shared/hagertyDoor.ts";
-import { DEALERS, dealerListing, dealerPace, dealerParserVersion, dealerPreferredFirst, dealerSpecies, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
-import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
+import { DEALERS, dealerListing, dealerOwnLinks, dealerPace, dealerParserVersion, dealerPreferredFirst, dealerSpecies, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
+import { dealerReadIsFresh, ownListings, rotatingAddress, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
@@ -291,6 +292,7 @@ interface FeedResult {
   deferred_reason?: string | null;
   retained_inventory?: Record<string, unknown>;
   taste?: TasteSummary; // firecrawl_html path: preferred vehicles read first
+  waiting_cards?: WaitingCardsReceipt; // craigslist_waiting_cards: live cards no read has opened, soonest to leave first
 }
 
 /**
@@ -639,8 +641,16 @@ export async function pollFirecrawlHtmlFeed(
   let historyPage: Awaited<ReturnType<typeof prepareCollectingCarsHistory>> | null = null;
   let nativeSourceId: string | null = null;
   let ccReplayAvailable = false;
+  // Its URLs come from the database, not a page, so no search page is fetched, and no score reorders them (waitingCards.ts).
+  const waitingCards = feed.source_slug === "craigslist" && isWaitingCardsFeed(feed);
 
-  if (nativeCc) {
+  if (waitingCards) {
+    const read = await readWaitingCards(supabase, Math.max(1, Math.min(5000, budget.remainingMs() - 15_000)));
+    result.waiting_cards = read.receipt;
+    if (read.receipt.error) return await failFeed(`fetch_failed: waiting cards: ${read.receipt.error}`);
+    urls = read.urls;
+    confirmedEmptySearch = true;
+  } else if (nativeCc) {
     const [source, capability] = await Promise.all([
       supabase.from("observation_sources").select("id,supported_observations").eq("slug", "collecting-cars").maybeSingle(),
       supabase.functions.invoke("ingest", { method: "GET" }),
@@ -679,6 +689,8 @@ export async function pollFirecrawlHtmlFeed(
     // fails the poll, so a missing part never reads as listings that are gone.
     const more: unknown = feed.search_criteria?.more_urls;
     const addresses = [feed.feed_url, ...(Array.isArray(more) ? more : []).filter((u): u is string => typeof u === "string").slice(0, 4)];
+    const turn = rotatingAddress(feed.search_criteria?.rotate, feed.poll_interval_minutes, Date.now());
+    if (turn && !addresses.includes(turn)) addresses.push(turn);
     for (const address of addresses) {
       const page = await archiveFetch(address, { platform: feed.source_slug, useFirecrawl: false,
         firecrawlOnBlock: false, skipCache: true, includeMarkdown: false,
@@ -689,7 +701,7 @@ export async function pollFirecrawlHtmlFeed(
       // A labelled site's sitemap can spell its addresses another way (www or not); the listing's identity is the one that counts.
       const own = (u: string) => dealerListing(u)?.url ?? u;
       for (const [u, at] of lastmods) dealerLastmods.set(own(u), at);
-      urls.push(...(dealerPreferredFirst(dealer) ? [...lastmods.keys()].filter((u) => dealerListing(u)?.platform === dealer)
+      urls.push(...(dealerOwnLinks(dealer) ? ownListings(page.html, address, dealer)
         : extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
           feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug)).map(own));
     }
@@ -1019,20 +1031,21 @@ export async function pollFirecrawlHtmlFeed(
   // goes to preferred vehicles. Native dealer and CC pages keep their own order.
   // A failed score read keeps the page order.
   const readCap = Math.min(MAX_NEW_INGESTS_PER_POLL, allocation);
-  if (!nativeDealer && !nativeCc && readCap > 0 && urls.length > readCap && budget.remainingMs() > 20_000) {
+  if (!nativeDealer && !nativeCc && !waitingCards && readCap > 0 && urls.length > readCap && budget.remainingMs() > 20_000) {
     const read = await readUrlTaste(supabase, urls, Math.min(3000, budget.remainingMs() - 15_000));
     taste = read.taste;
     if (taste.size > 0) urls = orderByTaste(urls, taste);
     result.taste = { scored: taste.size, preferred_found: countPreferred(urls, taste), error: read.error };
   }
-  const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex ? priority : undefined;
+  const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex && !waitingCards ? priority : undefined;
   if (cardPick && allocation > 0 && urls.length > allocation) await cardPick.prepare(budget.remainingMs());
   // CC reserves the first slot for a due retry and keeps uncaptured lots ahead of refreshes.
   const pace = nativeDealer ? dealerPace(dealer!) : { everyMs: 250, pages: Infinity };
   const plan = nativeCc
     ? planCollectingCarsIngests(urls, ledgerRows, ccRefreshes, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation))
     : planIngests(urls, onVehicles, ledgerRows, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation, pace.pages),
-    feed.source_slug === "craigslist" ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
+    // The waiting-card reader spends its reads on first reads only; revisits stay with the search feeds.
+    feed.source_slug === "craigslist" && !waitingCards ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
     cardPick?.choose);
   budget.spendRevisits(plan.revisits ?? 0);
   if (result.taste) result.taste.preferred_planned = countPreferred(plan.toIngest, taste);
@@ -1297,8 +1310,9 @@ export async function pollFirecrawlHtmlFeed(
       error_count: 0,
       last_error: null,
       updated_at: new Date().toISOString(),
-      // Craigslist: the feed's poll interval follows its rate of new posts (schedule.ts).
-      ...(feed.source_slug === "craigslist" ? (() => {
+      // Craigslist: the feed's poll interval follows its rate of new posts (schedule.ts). Not the waiting-card reader: its
+      // cron sets its cadence, and an adaptive interval (10 minutes at least, 6 hours when empty) would skip its runs.
+      ...(feed.source_slug === "craigslist" && !waitingCards ? (() => {
         const hoursSince = feed.last_polled_at ? (Date.now() - Date.parse(feed.last_polled_at)) / 3_600_000 : null;
         const y = nextYield(feed.new_rate_per_hour === null || feed.new_rate_per_hour === undefined ? null : Number(feed.new_rate_per_hour), plan.fresh, hoursSince);
         return { new_rate_per_hour: y.rate, last_new_count: plan.fresh, poll_interval_minutes: y.interval_minutes };
@@ -1420,7 +1434,8 @@ Deno.serve(async (req) => {
       if (feedError || !Array.isArray(page)) {
         throw new Error(`Failed to fetch feeds: ${feedError?.message ?? "invalid metadata response"}`);
       }
-      feeds.push(...page);
+      // The waiting-card feed is read only when its own job names it (waitingCards.ts).
+      feeds.push(...(feedId ? page : page.filter((f: any) => !isWaitingCardsFeed(f))));
       if (page.length < pageSize) break;
     }
 
@@ -1566,7 +1581,7 @@ Deno.serve(async (req) => {
       }
 
       if (
-        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index", "dealer_sitemap"].includes(
+        ["firecrawl_html", "rss_direct_ingest", "mecum_public_index", "dealer_sitemap", "craigslist_waiting_cards"].includes(
           feed.search_criteria?.fetch_strategy
         ) || (feed.source_slug === "collecting-cars" && feed.search_criteria?.fetch_strategy === "collecting_cars_history")
       ) {

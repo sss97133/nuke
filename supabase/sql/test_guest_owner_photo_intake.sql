@@ -44,6 +44,7 @@ INSERT INTO profiles SELECT pg_temp.u(n) FROM generate_series(1, 3) n;
 INSERT INTO vehicle_images(id, user_id, source, file_hash) VALUES (pg_temp.u(11), pg_temp.u(1), 'capture_relay_ios', 'x');
 \ir ../migrations/20261217160000_guest_owner_photo_intake.sql
 \ir ../migrations/20261218120000_start_my_vehicle_generated_user_id.sql
+\ir ../migrations/20270101223000_one_car_however_it_is_typed.sql
 
 -- what leaves the phone
 SELECT pg_temp.be(1);
@@ -72,6 +73,7 @@ SELECT pg_temp.ok(start_my_vehicle('1995 land rover defender 90') = jsonb_build_
 CREATE TEMP TABLE rr AS SELECT start_my_vehicle('1993 Range Rover Classic') r;
 SELECT pg_temp.ok((SELECT (make, model) = ('Land Rover', 'Range Rover Classic') FROM vehicles WHERE id = (SELECT (r ->> 'vehicle_id')::uuid FROM rr)), 'a Range Rover keeps its model');
 CREATE TEMP TABLE ch AS SELECT start_my_vehicle('Chevy K10 1984') r;
+SELECT pg_temp.ok(start_my_vehicle('1984 Chevrolet K-10') = jsonb_build_object('status', 'yours', 'vehicle_id', (SELECT r ->> 'vehicle_id' FROM ch)), 'the same truck in other words is the same car');
 SELECT pg_temp.ok((SELECT (make, model) = ('Chevrolet', 'K10') FROM vehicles WHERE id = (SELECT (r ->> 'vehicle_id')::uuid FROM ch)), 'the year can come last');
 SELECT pg_temp.ok(start_my_vehicle('Land Rover Defender') ->> 'status' = 'needs_year' AND start_my_vehicle('1995 Zzyzx 90') ->> 'status' = 'needs_make'
   AND start_my_vehicle('1995 Land Rover') ->> 'status' = 'needs_model', 'what is missing is named, nothing is guessed');

@@ -2,7 +2,7 @@
 // that is not theirs.
 import { initAdvisorHandlers } from "../mcp-connector/advisor/protocol.ts";
 import { createServer, type Login } from "./server.ts";
-import { callOwnCar, publicPicture } from "./ownCars.ts";
+import { callOwnCar, opensPicture, publicPicture } from "./ownCars.ts";
 import { SIGN_IN, TOOLS, WRITES } from "./tools.ts";
 
 function assert(ok: unknown, message: string): asserts ok {
@@ -28,11 +28,12 @@ const deps = {
   rpc: (fn: string, args: Record<string, unknown>) => {
     rpcs.push([fn, args]);
     if (fn === "user_can_edit_vehicle") return Promise.resolve({ data: args.p_user_id === ME && args.p_vehicle_id === MY_CAR, error: null });
-    if (fn === "my_cars_for") return Promise.resolve({ data: { total: 1, cars: [{ vehicle_id: MY_CAR }] }, error: null });
+    if (fn === "my_cars_for") return Promise.resolve({ data: { total: 1, cars: [{ vehicle_id: MY_CAR, year: 1978, make: "Ford", model: "Bronco", public_page: false }] }, error: null });
     if (fn === "start_my_vehicle_for") return Promise.resolve({ data: { status: "started", vehicle_id: MY_CAR }, error: null });
     return Promise.resolve({ data: null, error: { message: fn } });
   },
   fileFact: (body: Record<string, unknown>) => (facts.push(body), Promise.resolve({ ok: true, data: { observation_id: "o1", duplicate: false } })),
+  opensPicture: (url: string) => Promise.resolve(!url.includes("share-page")),
   insertPhoto: (row: Record<string, unknown>) => (photos.push(row), Promise.resolve({ error: photoError })),
 };
 const serve = createServer(deps);
@@ -125,7 +126,7 @@ Deno.test("a fact and a photo carry the person of the login and only what was sa
   assert(f.confidence_score === 0.5 && f.observed_at === "2026-12-01" && JSON.stringify(f.structured_data) === '{"day_given":true}', JSON.stringify(f));
   await tool("add_car_photos", { vehicle_id: MY_CAR, photos: [{ url: "https://example.com/a%20b.jpg", taken_at: "nonsense", caption: " front " }] }, BEARER);
   assert(photos[0].user_id === ME && photos[0].documented_by_user_id === ME && photos[0].file_name === "a b.jpg" && photos[0].caption === "front" && !("taken_at" in photos[0]), JSON.stringify(photos[0]));
-  for (const bad of [{ kind: "bid" }, { text: " " }, { happened_on: "2026-02-31" }, { happened_on: "yesterday" }]) {
+  for (const bad of [{ kind: "bid" }, { text: " " }, { happened_on: "2026-02-31" }, { happened_on: "yesterday" }, { happened_on: "2015-13" }, { happened_on: "1492" }]) {
     const r = await tool("add_car_fact", { ...ARGS.add_car_fact, ...bad }, BEARER);
     assert(r.body.result.isError, `refused: ${JSON.stringify(bad)}`);
   }
@@ -177,4 +178,41 @@ Deno.test("the protocol: version, notification, unknown method and tool, batch, 
   for (const method of ["GET", "DELETE"]) assert((await serve(new Request("https://x.test/", { method }))).status === 405, method);
   const sse = await serve(new Request("https://x.test/", { method: "POST", headers: { accept: "application/json, text/event-stream" }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}' }));
   assert((await sse.text()).startsWith("event: message\ndata: {") && sse.headers.get("cache-control") === "no-store", "stream");
+});
+
+Deno.test("a year or a month is kept as said, and no day is made up", async () => {
+  login = as(DEFAULT); facts.length = 0;
+  for (const happened_on of ["2015", "2015-03"]) await tool("add_car_fact", { ...ARGS.add_car_fact, happened_on }, BEARER);
+  const kept = facts.map((f) => f.structured_data as Record<string, unknown>);
+  assert(kept[0].reported_date === "2015" && kept[0].date_precision === "year" && kept[1].reported_date === "2015-03" && kept[1].date_precision === "month" && kept.every((k) => k.day_given === false), JSON.stringify(kept));
+  assert(facts.every((f) => f.observed_at === new Date().toISOString().slice(0, 10)), "the day it was said");
+});
+
+Deno.test("a share page is not a photo: nothing is stored and the person gets the Nuke link", async () => {
+  login = as(DEFAULT); photos.length = 0;
+  const r = await tool("add_car_photos", { vehicle_id: MY_CAR, photos: [{ url: "https://example.com/share-page" }] }, BEARER);
+  assert(r.body.result.isError && photos.length === 0 && /add_photos_page/.test(said(r).photos[0].why), JSON.stringify(said(r)));
+  assert(said(await tool("my_garage", {}, BEARER)).cars[0].add_photos_page === `https://nuke.ag/capture?car=${MY_CAR}`, "my_garage carries the link");
+});
+
+Deno.test("what an address opens: a picture, a page, a redirect to a picture, a redirect inside", async () => {
+  const at = (answers: Record<string, [number, Record<string, string>]>) => ((u: string) => {
+    const [status, headers] = answers[u] ?? [404, {}];
+    return Promise.resolve(new Response(null, { status, headers }));
+  }) as unknown as typeof fetch;
+  const A = "https://example.com/a", B = "https://cdn.example.com/b.jpg";
+  assert(await opensPicture(A, at({ [A]: [200, { "content-type": "image/jpeg" }] })), "a picture");
+  assert(!await opensPicture(A, at({ [A]: [200, { "content-type": "text/html" }] })), "a page");
+  assert(await opensPicture(A, at({ [A]: [302, { location: B }], [B]: [206, { "content-type": "image/png" }] })), "a redirect");
+  assert(!await opensPicture(A, at({ [A]: [302, { location: "https://10.0.0.1/b.jpg" }], "https://10.0.0.1/b.jpg": [200, { "content-type": "image/png" }] })), "inside");
+  assert(!await opensPicture(A, at({ [A]: [302, { location: A }] })), "a loop ends");
+});
+
+Deno.test("only the signed-in owner's private car is looked up by its year, make and model", async () => {
+  rpcs.length = 0; login = as(DEFAULT);
+  await tool("value_asset", { asset_id: THEIR_CAR }, BEARER).catch(() => null);
+  assert(rpcs.length === 1 && rpcs[0][0] === "my_cars_for" && rpcs[0][1].p_user === ME, "asked about the login's own garage");
+  rpcs.length = 0;
+  await tool("value_asset", { asset_id: MY_CAR }).catch(() => null);
+  assert(rpcs.length === 0, "a visitor's question reads no garage");
 });

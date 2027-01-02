@@ -121,3 +121,11 @@ describe('OAuth return to Nuke', () => {
     expect(mocks.navigate).not.toHaveBeenCalled();
   });
 });
+
+describe('an emailed link opened in a new tab', () => {
+  it.each([['/capture?car=x', '/capture?car=x'], ['https://other.example/', '/'], ['//other.example/', '/']])('goes to %s as %s', async (asked, went) => {
+    window.history.replaceState({}, '', '/auth/callback?returnUrl=' + encodeURIComponent(asked));
+    await render();
+    expect(mocks.navigate).toHaveBeenCalledWith(went, { replace: true });
+  });
+});

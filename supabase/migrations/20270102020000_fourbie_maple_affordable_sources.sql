@@ -16,7 +16,7 @@
 --
 -- The readers are in supabase/functions/_shared/labelledParser.ts and dealerParser.ts. ingest must answer dealer_labelled_native
 -- before the poller reads a feed; until then the poll says "blocked: native dealer intake not deployed" and writes nothing.
--- Reverse: supabase/sql/revert_20270101224500_fourbie_maple_affordable_sources.sql
+-- Reverse: supabase/sql/revert_20270102020000_fourbie_maple_affordable_sources.sql
 BEGIN;
 SET LOCAL statement_timeout = '15s';
 SET LOCAL lock_timeout = '5s';
@@ -109,7 +109,7 @@ INSERT INTO public.field_evidence_source_type_map
   (raw_source_type, observation_source_slug, method, artifact_kind, provenance_role, basis, mapped_by)
 SELECT replace(s.slug, '-', '_'), s.slug, 'listing_page', 'listing', 'asserted',
        'observation_sources ' || s.slug || ' (' || s.species || '); written by extractor dealer_labelled_v1',
-       'migration 20270101224500_fourbie_maple_affordable_sources'
+       'migration 20270102020000_fourbie_maple_affordable_sources'
   FROM public.observation_sources s
  WHERE s.slug IN ('fourbie-exchange', 'maple-motors', 'affordable-classics')
 ON CONFLICT (raw_source_type) DO NOTHING;

@@ -10,7 +10,8 @@ const OAuthCallback = () => {
     let disposed = false;
     const getReturnUrl = (): string => {
       try {
-        const url = sessionStorage.getItem('login_return_url');
+        // An emailed link opens without this tab's storage and carries its own way back.
+        const url = new URLSearchParams(window.location.search).get('returnUrl') ?? sessionStorage.getItem('login_return_url');
         if (url) {
           sessionStorage.removeItem('login_return_url');
           return url.startsWith('/') && !url.startsWith('//') && !/[\\\p{Cc}]/u.test(url) ? url : '/';

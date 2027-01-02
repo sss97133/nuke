@@ -16,9 +16,9 @@ CREATE TABLE public.source_flow_rules (source_key text PRIMARY KEY CHECK (source
 INSERT INTO public.observation_sources (slug, display_name, category, species, species_set, species_evidence)
 VALUES ('affordable-classics', 'Affordable Classics', 'dealer', 'dealer', '{dealer}', '{"examined":["home"],"seen":"x","examined_at":"2026-12-09"}');
 
-\ir ../migrations/20270101224500_fourbie_maple_affordable_sources.sql
+\ir ../migrations/20270102020000_fourbie_maple_affordable_sources.sql
 UPDATE public.listing_feeds SET enabled = false WHERE source_slug = 'maple_motors';
-\ir ../migrations/20270101224500_fourbie_maple_affordable_sources.sql
+\ir ../migrations/20270102020000_fourbie_maple_affordable_sources.sql
 
 DO $$
 DECLARE r record; v_read text[];
@@ -43,7 +43,7 @@ BEGIN
   END LOOP;
 END $$;
 
-\ir revert_20270101224500_fourbie_maple_affordable_sources.sql
+\ir revert_20270102020000_fourbie_maple_affordable_sources.sql
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM public.listing_feeds) OR EXISTS (SELECT 1 FROM public.classified_ask_sources) OR EXISTS (SELECT 1 FROM public.source_flow_rules)
     OR (SELECT count(*) FROM public.observation_sources) <> 3 THEN RAISE EXCEPTION 'revert is wrong'; END IF;
@@ -52,7 +52,7 @@ END $$;
 -- A site that another source already owns is refused.
 UPDATE public.observation_sources SET slug = 'maple' WHERE slug = 'maple-motors';
 \set ON_ERROR_STOP off
-\ir ../migrations/20270101224500_fourbie_maple_affordable_sources.sql
+\ir ../migrations/20270102020000_fourbie_maple_affordable_sources.sql
 \set ON_ERROR_STOP on
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM public.listing_feeds) THEN RAISE EXCEPTION 'a second owner of a site was accepted'; END IF;

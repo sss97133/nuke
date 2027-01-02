@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 vi.mock('../lib/supabase', () => ({ supabase: { auth: { getSession: async () => ({ data: { session: { user: { id: 'fixture' } } } }) } } }));
 vi.mock('../components/UniversalImageUpload', () => ({ UniversalImageUpload: () => null }));
+vi.mock('./CarPhotos', () => ({ CarPhotos: () => null }));
 import Capture from './Capture';
 import { AuthContext } from '../contexts/AuthContext';
 afterEach(() => vi.restoreAllMocks());

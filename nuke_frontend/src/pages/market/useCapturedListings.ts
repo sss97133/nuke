@@ -12,7 +12,7 @@ const SOURCE_NAMES: Record<string, string> = { craigslist: 'Craigslist', faceboo
   // The board's other admitted asks, by raw platform and by canonical slug (population.by_source, 20261203051700).
   'facebook-marketplace': 'Facebook Marketplace', ebay_motors: 'eBay Motors', ebay: 'eBay Motors',
   classiccars: 'ClassicCars.com', 'classiccars-com': 'ClassicCars.com', 'GR Auto Gallery': 'GR Auto Gallery',
-  'gr-auto-gallery': 'GR Auto Gallery', 'gmtv-garage': 'GMTV Garage', 'fourbie-exchange': 'Fourbie Exchange', 'maple-motors': 'Maple Motors', 'affordable-classics': 'Affordable Classics', 'Streetside Classics': 'Streetside Classics', 'streetside-classics': 'Streetside Classics',
+  'gr-auto-gallery': 'GR Auto Gallery', 'gmtv-garage': 'GMTV Garage', 'fourbie-exchange': 'Fourbie Exchange', 'maple-motors': 'Maple Motors', 'affordable-classics': 'Affordable Classics', '111-motorcars': '111 Motorcars', 'casciomotors': 'Cascio Motors', 'city-of-cars': 'City of Cars', 'garage-kept-motors': 'Garage Kept Motors', 'blue-chip-fleet': 'Blue Chip Fleet', 'motorcars-international': 'Motorcars International', 'the-shop-clubs': 'The Shop Clubs', 'fantasy-junction': 'Fantasy Junction', 'mohr-imports': 'Mohr Imports', 'grand-prix-classics': 'Grand Prix Classics', 'wob': 'Wob', 'hartek': 'Hartek', 'griots-motors': 'Griots Motors', jamesedition: 'JamesEdition', 'Streetside Classics': 'Streetside Classics', 'streetside-classics': 'Streetside Classics',
   'www.gatewayclassiccars.com': 'Gateway Classic Cars', gatewayclassiccars: 'Gateway Classic Cars',
   'gateway-classic-cars': 'Gateway Classic Cars' };
 export const sourceName = (platform: string) => SOURCE_NAMES[platform] ?? platform;
