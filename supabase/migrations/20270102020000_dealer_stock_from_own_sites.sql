@@ -41,7 +41,7 @@ COMMENT ON COLUMN public.dealer_sites.host IS 'Website host, lower case, without
 COMMENT ON COLUMN public.dealer_sites.organization_id IS 'The dealer. Where several organization rows share a website, the one with the most linked vehicles.';
 COMMENT ON COLUMN public.dealer_sites.excluded_reason IS 'Why this host is not a dealer''s own stock page; null for a dealer.';
 COMMENT ON COLUMN public.dealer_sites.last_full_read_at IS 'Last time a reader said it had read the dealer''s whole stock (dealer_stock_close).';
-COMMENT ON COLUMN public.dealer_sites.linked_at IS 'When listings already held from this host were tied to the dealer (dealer_stock_link_tick); null until done.';
+COMMENT ON COLUMN public.dealer_sites.linked_at IS 'When listings already held from this host were recorded in the dealer''s stock (dealer_stock_link_tick); null until done.';
 COMMENT ON COLUMN public.dealer_sites.added_at IS 'Row creation.';
 CREATE INDEX IF NOT EXISTS dealer_sites_organization_idx ON public.dealer_sites (organization_id);
 ALTER TABLE public.dealer_sites ENABLE ROW LEVEL SECURITY;
@@ -145,13 +145,14 @@ DROP POLICY IF EXISTS "Public can view dealer inventory seen" ON public.dealer_i
 REVOKE ALL ON public.dealer_inventory_seen FROM anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.dealer_inventory_seen TO service_role;
 ALTER TABLE public.dealer_inventory_seen
-  ADD COLUMN IF NOT EXISTS vehicle_id uuid,
+  ADD COLUMN IF NOT EXISTS vehicle_id uuid REFERENCES public.vehicles(id) ON DELETE SET NULL,
   ADD COLUMN IF NOT EXISTS first_price numeric,
   ADD COLUMN IF NOT EXISTS last_price numeric,
   ADD COLUMN IF NOT EXISTS price_changes integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS left_at timestamptz,
   ADD COLUMN IF NOT EXISTS left_basis text,
   ADD COLUMN IF NOT EXISTS status_at timestamptz;
+CREATE INDEX IF NOT EXISTS dealer_inventory_seen_vehicle_idx ON public.dealer_inventory_seen (vehicle_id) WHERE vehicle_id IS NOT NULL;
 ALTER TABLE public.dealer_inventory_seen DROP CONSTRAINT IF EXISTS dealer_inventory_seen_last_seen_status_check;
 ALTER TABLE public.dealer_inventory_seen ADD CONSTRAINT dealer_inventory_seen_last_seen_status_check
   CHECK (last_seen_status IN ('in_stock', 'sold', 'gone', 'unknown'));
@@ -211,7 +212,14 @@ LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
               ELSE 'unknown' END
 $$;
 
--- As a listing lands: name the dealer whose site it came from, then record the sighting. Both are skipped for the marketplaces
+CREATE OR REPLACE FUNCTION public.dealer_stock_event_seen_at(p_metadata jsonb, p_ended timestamptz, p_sold timestamptz, p_created timestamptz) RETURNS timestamptz
+LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
+  -- the page's own clocks; the day the row was written only when it has none
+  SELECT least(coalesce(greatest(safe_to_timestamptz(p_metadata ->> 'last_checked_at'), safe_to_timestamptz(p_metadata ->> 'source_observed_at'),
+                                 p_ended, p_sold), p_created), now())
+$$;
+
+-- As a listing lands, or is read again: name the dealer whose site it came from, then record the sighting. Both are skipped for the marketplaces
 -- and auction houses that make up almost all landings, and neither can stop a listing from landing.
 CREATE OR REPLACE FUNCTION public.vehicle_events_name_site_dealer() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
@@ -226,20 +234,20 @@ END $$;
 
 CREATE OR REPLACE FUNCTION public.vehicle_events_dealer_stock() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE v_seen timestamptz; v_st text; v_left timestamptz;
+DECLARE v_org uuid; v_seen timestamptz; v_st text; v_left timestamptz;
 BEGIN
-  IF EXISTS (SELECT 1 FROM dealer_sites s WHERE s.host = dealer_site_host(NEW.source_url) AND s.organization_id = NEW.source_organization_id) THEN
+  SELECT s.organization_id INTO v_org FROM dealer_sites s
+   WHERE s.host = dealer_site_host(NEW.source_url) AND s.organization_id = coalesce(NEW.source_organization_id, s.organization_id);
+  IF v_org IS NOT NULL THEN
     v_st := dealer_stock_event_status(NEW.event_status, NEW.ended_at, NEW.sold_at);
-    -- the page's own clocks; the day the row was written only when it has none
-    v_seen := coalesce(greatest(safe_to_timestamptz(NEW.metadata ->> 'last_checked_at'), safe_to_timestamptz(NEW.metadata ->> 'source_observed_at'),
-                                NEW.ended_at, NEW.sold_at), NEW.created_at);
+    v_seen := dealer_stock_event_seen_at(NEW.metadata, NEW.ended_at, NEW.sold_at, NEW.created_at);
     v_left := coalesce(NEW.ended_at, NEW.sold_at);
     -- A listing that turns sold or ended in this write left today; one already so when first read left on a day nobody knows.
     IF TG_OP = 'UPDATE' AND v_left IS NULL AND v_st IN ('sold', 'gone')
        AND dealer_stock_event_status(OLD.event_status, OLD.ended_at, OLD.sold_at) NOT IN ('sold', 'gone') THEN
       v_left := now(); v_seen := now();
     END IF;
-    PERFORM dealer_stock_seen(NEW.source_organization_id, NEW.source_url, least(v_seen, now()), v_st, NEW.current_price, NEW.vehicle_id,
+    PERFORM dealer_stock_seen(v_org, NEW.source_url, v_seen, v_st, NEW.current_price, NEW.vehicle_id,
       least(NEW.created_at, safe_to_timestamptz(NEW.metadata ->> 'listing_posted_at')), v_left);
   END IF;
   RETURN NULL;
@@ -249,7 +257,7 @@ EXCEPTION WHEN OTHERS THEN
 END $$;
 
 DROP TRIGGER IF EXISTS trg_vehicle_events_name_site_dealer ON public.vehicle_events;
-CREATE TRIGGER trg_vehicle_events_name_site_dealer BEFORE INSERT OR UPDATE OF source_url ON public.vehicle_events
+CREATE TRIGGER trg_vehicle_events_name_site_dealer BEFORE INSERT OR UPDATE OF source_url, current_price, event_status, metadata ON public.vehicle_events
   FOR EACH ROW WHEN (NEW.source_organization_id IS NULL AND NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
     AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
   EXECUTE FUNCTION public.vehicle_events_name_site_dealer();
@@ -257,7 +265,7 @@ CREATE TRIGGER trg_vehicle_events_name_site_dealer BEFORE INSERT OR UPDATE OF so
 DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock ON public.vehicle_events;
 CREATE TRIGGER trg_vehicle_events_dealer_stock
   AFTER INSERT OR UPDATE OF source_url, source_organization_id, current_price, event_status, ended_at, sold_at, metadata ON public.vehicle_events
-  FOR EACH ROW WHEN (NEW.source_organization_id IS NOT NULL AND NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
+  FOR EACH ROW WHEN (NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
     AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
   EXECUTE FUNCTION public.vehicle_events_dealer_stock();
 
@@ -288,23 +296,29 @@ BEGIN
 END $$;
 COMMENT ON FUNCTION public.dealer_stock_close(text,text[],timestamptz) IS 'Called by a dealer-site reader after a complete read of the dealer''s stock: marks cars it did not see as gone. Refuses a short read.';
 
--- Listings already held: tie them to their dealer, five sites every five minutes. A dealer source added since gets its site row first.
--- With nothing left to do, a run reads three small tables.
-CREATE OR REPLACE FUNCTION public.dealer_stock_link_tick(p_sites integer DEFAULT 1, p_rows integer DEFAULT 500) RETURNS jsonb
+-- Listings already held: record each one's sighting in its dealer's stock, five sites every five minutes, a site at a time. The listing rows
+-- themselves are only read (testimony); a held listing gets its dealer's name the next time it is read. A dealer source added since gets
+-- its site row first. With nothing left to do, a run reads three small tables.
+CREATE OR REPLACE FUNCTION public.dealer_stock_link_tick(p_sites integer DEFAULT 1) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE s record; v_n int; v_rows int := 0; v_done int := 0; v_top text := chr(65533);
 BEGIN
   PERFORM dealer_sites_from_sources();
   FOR s IN SELECT host, organization_id FROM dealer_sites WHERE organization_id IS NOT NULL AND linked_at IS NULL ORDER BY host LIMIT p_sites FOR UPDATE SKIP LOCKED LOOP
-    UPDATE vehicle_events e SET source_organization_id = s.organization_id
-     WHERE e.id IN (SELECT x.id FROM unnest(ARRAY['https://www.', 'https://', 'http://www.', 'http://']) p
-                     CROSS JOIN LATERAL (SELECT v.id FROM vehicle_events v
-                       WHERE v.source_url >= p || s.host || '/' AND v.source_url < p || s.host || '/' || v_top
-                         AND v.source_organization_id IS NULL AND v.event_type IN ('listing', 'dealer_listing')
-                         AND dealer_site_host(v.source_url) = s.host LIMIT p_rows) x LIMIT p_rows);
+    PERFORM dealer_stock_seen(s.organization_id, x.source_url, x.seen_at, x.st, x.current_price, x.vehicle_id, x.first_at, x.left_at)
+       FROM (SELECT v.source_url, v.current_price, v.vehicle_id, coalesce(v.ended_at, v.sold_at) AS left_at,
+                    dealer_stock_event_seen_at(v.metadata, v.ended_at, v.sold_at, v.created_at) AS seen_at,
+                    dealer_stock_event_status(v.event_status, v.ended_at, v.sold_at) AS st,
+                    least(v.created_at, safe_to_timestamptz(v.metadata ->> 'listing_posted_at')) AS first_at
+               FROM unnest(ARRAY['https://www.', 'https://', 'http://www.', 'http://']) p
+              -- OFFSET 0 keeps this on the address index: without it the planner also reads every listing in the table
+              CROSS JOIN LATERAL (SELECT e.* FROM vehicle_events e WHERE e.source_url >= p || s.host || '/' AND e.source_url < p || s.host || '/' || v_top OFFSET 0) v
+              WHERE v.event_type IN ('listing', 'dealer_listing') AND coalesce(v.source_organization_id, s.organization_id) = s.organization_id
+                AND dealer_site_host(v.source_url) = s.host
+              ORDER BY seen_at) x;
     GET DIAGNOSTICS v_n = ROW_COUNT;
-    v_rows := v_rows + v_n;
-    IF v_n < p_rows THEN UPDATE dealer_sites SET linked_at = now() WHERE host = s.host; v_done := v_done + 1; END IF;
+    UPDATE dealer_sites SET linked_at = now() WHERE host = s.host;
+    v_rows := v_rows + v_n; v_done := v_done + 1;
   END LOOP;
   RETURN jsonb_build_object('rows', v_rows, 'sites_done', v_done, 'sites_left', (SELECT count(*) FROM dealer_sites WHERE organization_id IS NOT NULL AND linked_at IS NULL));
 END $$;
@@ -332,18 +346,18 @@ REVOKE ALL ON public.dealer_stock FROM PUBLIC, anon, authenticated;
 GRANT SELECT ON public.dealer_stock TO service_role;
 
 REVOKE ALL ON FUNCTION public.dealer_stock_seen(uuid,text,timestamptz,text,numeric,uuid,timestamptz,timestamptz),
-  public.dealer_stock_close(text,text[],timestamptz), public.dealer_stock_link_tick(integer,integer), public.dealer_sites_from_sources() FROM PUBLIC, anon, authenticated;
+  public.dealer_stock_close(text,text[],timestamptz), public.dealer_stock_link_tick(integer), public.dealer_sites_from_sources() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.dealer_stock_seen(uuid,text,timestamptz,text,numeric,uuid,timestamptz,timestamptz),
-  public.dealer_stock_close(text,text[],timestamptz), public.dealer_stock_link_tick(integer,integer), public.dealer_sites_from_sources() TO service_role;
+  public.dealer_stock_close(text,text[],timestamptz), public.dealer_stock_link_tick(integer), public.dealer_sites_from_sources() TO service_role;
 
 SELECT cron.schedule('dealer-stock-link', '2-59/5 * * * *',
-  $c$SET client_min_messages = error; SET statement_timeout = '20s'; SET lock_timeout = '3s'; SELECT public.dealer_stock_link_tick(5, 500);$c$);
+  $c$SET client_min_messages = error; SET statement_timeout = '20s'; SET lock_timeout = '3s'; SELECT public.dealer_stock_link_tick(5);$c$);
 DO $reg$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.job_registry WHERE jobname = 'dealer-stock-link') THEN
     PERFORM public.job_registry_register('dealer-stock-link', 'skylar',
-      'Ties listings already held from a dealer''s own site to that dealer, for each new row in dealer_sites (about 120 at the start, two hours), and gives a newly read dealer its row; otherwise finds nothing to do.',
+      'Records listings already held from a dealer''s own site in that dealer''s stock, for each new row in dealer_sites (about 120 at the start, two hours), and gives a newly read dealer its row; otherwise finds nothing to do.',
       20000, 60, 0.34, interval '1 hour', 0.002,
-      'Tested on a local copy of the 5,381 dealer-site rows on 2027-01-02. Each run touches at most five sites and 500 rows a site.',
+      'Tested on a local copy of the 5,381 dealer-site rows on 2027-01-02. Each run reads at most five sites; the largest holds about 2,000 listings.',
       'migration 20270102020000_dealer_stock_from_own_sites', true, 3,
       'supabase/migrations/20270102020000_dealer_stock_from_own_sites.sql');
   END IF;

@@ -19,7 +19,7 @@ CREATE TABLE public.vehicles (id uuid PRIMARY KEY DEFAULT gen_random_uuid());
 INSERT INTO public.vehicles DEFAULT VALUES;
 CREATE TABLE public.organizations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), business_name text NOT NULL, name text, business_type text, entity_type text, website text,
   is_public boolean DEFAULT true, created_at timestamptz DEFAULT now(), city text, state text, source text);
-CREATE TABLE public.organization_vehicles (organization_id uuid, vehicle_id uuid);
+CREATE TABLE public.organization_vehicles (organization_id uuid, vehicle_id uuid REFERENCES public.vehicles(id));
 CREATE TABLE public.platform_url_host (platform_key text, host text);
 INSERT INTO public.platform_url_host VALUES ('ebay_motors', 'ebay.com'), ('craigslist', 'craigslist.org');
 CREATE TABLE public.observation_sources (slug text, display_name text, base_url text, species text, business_id uuid);
@@ -30,7 +30,7 @@ CREATE TABLE public.dealer_inventory_seen (dealer_id uuid NOT NULL REFERENCES pu
 ALTER TABLE public.dealer_inventory_seen ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Public can view dealer inventory seen" ON public.dealer_inventory_seen FOR SELECT USING (true);
 GRANT ALL ON public.dealer_inventory_seen TO anon, authenticated;
-CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL, source_organization_id uuid, source_platform text NOT NULL,
+CREATE TABLE public.vehicle_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid NOT NULL REFERENCES public.vehicles(id), source_organization_id uuid, source_platform text NOT NULL,
   source_url text, source_listing_id text, event_type text NOT NULL DEFAULT 'auction', event_status text NOT NULL DEFAULT 'active', current_price numeric,
   ended_at timestamptz, sold_at timestamptz, metadata jsonb, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now());
 CREATE INDEX ON public.vehicle_events (source_url);
@@ -60,13 +60,16 @@ BEGIN
   ASSERT (SELECT count(*) FROM organizations) = 4, 'running twice adds nothing';
   SELECT * INTO r FROM dealer_inventory_seen;
   ASSERT r.last_seen_status = 'unknown' AND r.listing_url = 'https://held-dealer.com/car/1', 'a sighting of a year ago is not stock';
-  j := dealer_stock_link_tick(5, 500);
-  ASSERT (j ->> 'rows')::int = 1 AND (j ->> 'sites_left')::int = 0, 'the held listing is tied: ' || j;
+  j := dealer_stock_link_tick(5);
+  ASSERT (j ->> 'rows')::int = 1 AND (j ->> 'sites_left')::int = 0, 'the held listing is in stock: ' || j;
   SELECT * INTO r FROM dealer_inventory_seen;
   ASSERT r.last_seen_status = 'in_stock' AND r.first_seen_at = '2026-01-02' AND r.last_price = 20000, 'and is the same car page, still for sale, with its first day';
+  ASSERT (SELECT source_organization_id FROM vehicle_events WHERE source_listing_id = 'h1') IS NULL, 'the held row itself was only read';
+  UPDATE vehicle_events SET metadata = '{"read":2}' WHERE source_listing_id IN ('h1', 'e1');
+  ASSERT (SELECT source_organization_id FROM vehicle_events WHERE source_listing_id = 'h1') = '00000000-0000-4000-8000-000000000001', 'read again, it names its dealer';
   ASSERT (SELECT source_organization_id FROM vehicle_events WHERE source_listing_id = 'e1') IS NULL, 'the eBay listing is not touched';
   INSERT INTO observation_sources VALUES ('later', 'Later ZZ', 'https://later-zz.com', 'dealer', NULL);
-  PERFORM dealer_stock_link_tick(5, 500);
+  PERFORM dealer_stock_link_tick(5);
   ASSERT EXISTS (SELECT 1 FROM dealer_sites WHERE host = 'later-zz.com'), 'a dealer reader added later joins by itself';
 END $t$;
 

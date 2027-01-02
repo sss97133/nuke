@@ -10,8 +10,8 @@ DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock ON public.vehicle_events;
 DROP TRIGGER IF EXISTS trg_vehicle_events_name_site_dealer ON public.vehicle_events;
 DROP TRIGGER IF EXISTS dealer_sites_from_organization ON public.organizations;
 DROP FUNCTION IF EXISTS public.vehicle_events_dealer_stock(), public.vehicle_events_name_site_dealer(), public.dealer_sites_from_organization(),
-  public.dealer_stock_link_tick(integer,integer), public.dealer_sites_from_sources(), public.dealer_stock_close(text,text[],timestamptz),
-  public.dealer_stock_seen(uuid,text,timestamptz,text,numeric,uuid,timestamptz,timestamptz), public.dealer_stock_event_status(text,timestamptz,timestamptz);
+  public.dealer_stock_link_tick(integer), public.dealer_sites_from_sources(), public.dealer_stock_close(text,text[],timestamptz),
+  public.dealer_stock_seen(uuid,text,timestamptz,text,numeric,uuid,timestamptz,timestamptz), public.dealer_stock_event_status(text,timestamptz,timestamptz), public.dealer_stock_event_seen_at(jsonb,timestamptz,timestamptz,timestamptz);
 DROP TABLE IF EXISTS public.dealer_sites;
 -- Dealer records this change created hold no data of their own; remove them by hand if wanted: SELECT id FROM public.organizations WHERE source = 'dealer_sites_from_sources';
 DROP FUNCTION IF EXISTS public.dealer_sites_refuse_marketplace(), public.dealer_listing_key(text), public.dealer_site_host(text);
