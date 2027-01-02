@@ -111,19 +111,21 @@ INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, event_type, 
   (pg_temp.eid(25), pg_temp.vid(25), 'stranger', 'auction', 'active', now() + interval '2 days', 10, '{}', now(), now());
 
 \ir ../migrations/20270102003401_live_source_tree.sql
+\ir ../migrations/20270102010042_live_source_tree_kept_ready.sql
 \ir ../migrations/20270102003401_live_source_tree.sql
+\ir ../migrations/20270102010042_live_source_tree_kept_ready.sql
 
 CREATE FUNCTION pg_temp.src(p text) RETURNS jsonb LANGUAGE sql STABLE AS $$
-  SELECT s FROM jsonb_array_elements(public.live_source_tree() -> 'groups') g, jsonb_array_elements(g -> 'sources') s WHERE s ->> 'slug' = p $$;
+  SELECT s FROM jsonb_array_elements(public.live_source_tree_build() -> 'groups') g, jsonb_array_elements(g -> 'sources') s WHERE s ->> 'slug' = p $$;
 CREATE FUNCTION pg_temp.quiet(p text) RETURNS jsonb LANGUAGE sql STABLE AS $$
-  SELECT s FROM jsonb_array_elements(public.live_source_tree() -> 'groups') g, jsonb_array_elements(g -> 'quiet') s WHERE s ->> 'slug' = p $$;
+  SELECT s FROM jsonb_array_elements(public.live_source_tree_build() -> 'groups') g, jsonb_array_elements(g -> 'quiet') s WHERE s ->> 'slug' = p $$;
 
 -- The dealer's cars: 10 and 15 are open at an auction, 1 is an ad, 11 is hidden, 12 has closed.
 INSERT INTO public.organization_vehicles SELECT 'a0000000-0000-4000-8000-000000000001', pg_temp.vid(n), 'for_sale', n = 11 FROM unnest(ARRAY[10, 15, 1, 11, 12]) n;
 
 -- Before the first run nothing is live, and nothing fails.
-SELECT pg_temp.check((public.live_source_tree() ->> 'live')::int = 0, 'empty fold reads 0');
-CREATE TEMP TABLE run1 AS SELECT public.live_source_listings_refresh() AS r;
+SELECT pg_temp.check((public.live_source_tree_build() ->> 'live')::int = 0, 'empty fold reads 0');
+CREATE TEMP TABLE run1 AS SELECT public.live_source_listings_refresh(p_lots => true) AS r;
 SELECT pg_temp.check((SELECT array_agg(event_id ORDER BY event_id) FROM public.live_source_listings) =
   ARRAY[pg_temp.eid(1), pg_temp.eid(2), pg_temp.eid(10), pg_temp.eid(11), pg_temp.eid(13), pg_temp.eid(15), pg_temp.eid(16)], 'the live listings');
 SELECT pg_temp.check((SELECT r ->> 'asks' = '2' AND r ->> 'new' = '7' FROM run1), 'run 1 counts');
@@ -136,14 +138,14 @@ SELECT pg_temp.check((pg_temp.src('timed') ->> 'bidding')::int = 3 AND (pg_temp.
 SELECT pg_temp.check((pg_temp.src('block') ->> 'upcoming')::int = 2 AND (pg_temp.src('block') ->> 'undated')::int = 1, 'block row');
 SELECT pg_temp.check(pg_temp.quiet('silent') ->> 'last_landed' IS NOT NULL AND pg_temp.src('silent') IS NULL, 'silent is quiet, with its day');
 SELECT pg_temp.check(pg_temp.quiet('consigner') IS NULL AND pg_temp.src('consigner') IS NULL, 'a dealer live elsewhere holds nothing here');
-SELECT pg_temp.check(public.live_source_tree()::text !~ '(Never Landed|Owner Ledger|No Species|stranger|ad-board-saved)', 'sources that never show');
-SELECT pg_temp.check((public.live_source_tree() ->> 'live')::int = 7 AND (public.live_source_tree() ->> 'sources')::int = 3
-  AND (public.live_source_tree() -> 'groups' -> 0 ->> 'species') = 'timed_auction', 'totals, largest group first');
+SELECT pg_temp.check(public.live_source_tree_build()::text !~ '(Never Landed|Owner Ledger|No Species|stranger|ad-board-saved)', 'sources that never show');
+SELECT pg_temp.check((public.live_source_tree_build() ->> 'live')::int = 7 AND (public.live_source_tree_build() ->> 'sources')::int = 3
+  AND (public.live_source_tree_build() -> 'groups' -> 0 ->> 'species') = 'timed_auction', 'totals, largest group first');
 
 -- Once the dealer has held something, its open lots on an auction site are printed apart and never added.
 INSERT INTO public.market_source_hours VALUES (date_trunc('hour', now()) - interval '5 hours', 'consigner', 1);
-SELECT pg_temp.check(EXISTS (SELECT 1 FROM jsonb_array_elements(public.live_source_tree() -> 'groups') g, jsonb_array_elements(g -> 'elsewhere') e
-  WHERE e ->> 'slug' = 'consigner' AND e ->> 'lots' = '2') AND (public.live_source_tree() ->> 'live')::int = 7, 'elsewhere is apart');
+SELECT pg_temp.check(EXISTS (SELECT 1 FROM jsonb_array_elements(public.live_source_tree_build() -> 'groups') g, jsonb_array_elements(g -> 'elsewhere') e
+  WHERE e ->> 'slug' = 'consigner' AND e ->> 'lots' = '2') AND (public.live_source_tree_build() ->> 'live')::int = 7, 'elsewhere is apart');
 
 -- Listings: preferred first, then newest; a make; pages; a slug in any spelling; nothing for a source that may not be browsed.
 SELECT pg_temp.check((SELECT array_agg(r ->> 'event_id' ORDER BY o) FROM jsonb_array_elements(public.live_source_listings_read('Ad Board') -> 'rows')
@@ -160,15 +162,15 @@ SELECT pg_temp.check(jsonb_array_length(public.live_source_listings_read('ledger
   AND jsonb_array_length(public.live_source_listings_read(NULL) -> 'rows') = 0, 'nothing for what may not be browsed');
 
 -- A second run writes nothing. Then: an ad closes, a bid moves, a car goes private between two runs.
-SELECT pg_temp.check((SELECT r ->> 'new' = '0' AND r ->> 'gone' = '0' AND r ->> 'changed' = '0' FROM (SELECT public.live_source_listings_refresh() r) x), 'run 2 is still');
+SELECT pg_temp.check((SELECT r ->> 'new' = '0' AND r ->> 'gone' = '0' AND r ->> 'changed' = '0' FROM (SELECT public.live_source_listings_refresh(p_lots => true) r) x), 'run 2 is still');
 DELETE FROM public.classified_asks_live WHERE event_id = pg_temp.eid(1);
 UPDATE public.vehicle_events SET high_bid = 2500 WHERE id = pg_temp.eid(10);
 UPDATE public.vehicles SET is_public = false WHERE id = pg_temp.vid(13);
-SELECT pg_temp.check((SELECT r ->> 'gone' = '1' AND r ->> 'changed' = '1' FROM (SELECT public.live_source_listings_refresh() r) x), 'run 3 follows');
+SELECT pg_temp.check((SELECT r ->> 'gone' = '1' AND r ->> 'changed' = '1' FROM (SELECT public.live_source_listings_refresh(p_lots => true) r) x), 'run 3 follows');
 SELECT pg_temp.check((SELECT price FROM public.live_source_listings WHERE event_id = pg_temp.eid(10)) = 2500, 'the new bid');
 SELECT pg_temp.check(public.live_source_listings_read('timed')::text NOT LIKE '%' || pg_temp.eid(13)::text || '%', 'a private car is not listed');
 UPDATE public.live_source_listings SET folded_at = now() - interval '2 days' WHERE event_id = pg_temp.eid(13);
-SELECT public.live_source_listings_refresh();
+SELECT public.live_source_listings_refresh(p_lots => true);
 SELECT pg_temp.check(NOT EXISTS (SELECT 1 FROM public.live_source_listings WHERE event_id = pg_temp.eid(13)), 'and leaves the count when re-read');
 UPDATE public.vehicle_events SET event_status = 'ended' WHERE id = pg_temp.eid(10);
 SELECT pg_temp.check(public.live_source_listings_read('timed')::text NOT LIKE '%' || pg_temp.eid(10)::text || '%', 'a lot that closed since the fold is not listed');
@@ -180,19 +182,19 @@ INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, event_type, 
   (pg_temp.eid(30), pg_temp.vid(30), 'New Dealer', 'listing', 'unknown', 42000, now()),
   (pg_temp.eid(31), pg_temp.vid(31), 'New Dealer', 'listing', 'sold', 42000, now()),
   (pg_temp.eid(32), pg_temp.vid(32), 'New Dealer', 'listing', 'active', 42000, now() - interval '8 days');
-SELECT public.live_source_listings_refresh();
+SELECT public.live_source_listings_refresh(p_lots => true);
 SELECT pg_temp.check((pg_temp.src('new-dealer') ->> 'live')::int = 1, 'a new source appears by itself');
 -- The same for a new auction house, known only by its registry spelling.
 INSERT INTO public.observation_sources (slug, display_name, species) VALUES ('new_house', 'New House', 'timed_auction');
 INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, event_type, event_status, ended_at) VALUES
   (pg_temp.eid(33), pg_temp.vid(33), 'new_house', 'auction', 'active', now() + interval '1 day');
-SELECT public.live_source_listings_refresh();
+SELECT public.live_source_listings_refresh(p_lots => true);
 SELECT pg_temp.check((pg_temp.src('new_house') ->> 'bidding')::int = 1, 'a new house appears by itself');
 
 -- The first fill is bounded, and the next run goes on.
 UPDATE public.vehicles SET is_public = true; TRUNCATE public.live_source_listings;
-SELECT pg_temp.check((public.live_source_listings_refresh(2) ->> 'live')::int = 2, 'bounded');
-SELECT pg_temp.check((public.live_source_listings_refresh(2) ->> 'live')::int = 4, 'and goes on');
+SELECT pg_temp.check((public.live_source_listings_refresh(2, p_lots => true) ->> 'live')::int = 2, 'bounded');
+SELECT pg_temp.check((public.live_source_listings_refresh(2, p_lots => true) ->> 'live')::int = 4, 'and goes on');
 -- Past one batch of a thousand: a run with no time left stops after the first, a run with time takes them all.
 INSERT INTO public.vehicles (id, year, make, model) SELECT pg_temp.vid(n), 1970, 'Ford', 'F-100' FROM generate_series(1000, 3499) n;
 INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, event_type, event_status)
@@ -200,22 +202,41 @@ INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, event_type, 
 INSERT INTO public.classified_asks_live (vehicle_id, event_id, source_platform, current_price, taste, seen_at, listed_at, live_until)
   SELECT pg_temp.vid(n), pg_temp.eid(n), 'Ad Board', 5000, 20, now(), now(), now() + interval '9 days' FROM generate_series(1000, 3499) n;
 TRUNCATE public.live_source_listings;
-SELECT pg_temp.check((public.live_source_listings_refresh(30000, '0 seconds') ->> 'live')::int = 1000, 'one batch');
-SELECT pg_temp.check((public.live_source_listings_refresh() ->> 'live')::int > 2500, 'then all');
+SELECT pg_temp.check((public.live_source_listings_refresh(30000, '0 seconds', true) ->> 'live')::int = 1000, 'one batch');
+SELECT pg_temp.check((public.live_source_listings_refresh(p_lots => true) ->> 'live')::int > 2500, 'then all');
+
+-- The page reads the kept tree, and a tree over an hour old is made again.
+SELECT pg_temp.check((SELECT n.tree = public.live_source_tree() AND n.lots_at IS NOT NULL FROM public.live_source_tree_now n), 'the kept tree');
+UPDATE public.live_source_tree_now SET tree = '{"old": 1}';
+SELECT pg_temp.check(public.live_source_tree() ? 'old', 'kept within the hour');
+UPDATE public.live_source_tree_now SET made_at = now() - interval '2 hours';
+SELECT pg_temp.check((public.live_source_tree() ->> 'live')::int > 2500, 'made again after it');
+-- Between hourly reads the lots are carried: a new one waits, one past its end leaves.
+CREATE TEMP TABLE lots_before AS SELECT count(*) AS n FROM public.live_source_listings WHERE kind <> 'ask';
+INSERT INTO public.vehicles (id, year, make, model) VALUES (pg_temp.vid(4000), 1970, 'GMC', 'C1500');
+INSERT INTO public.vehicle_events (id, vehicle_id, source_platform, event_type, event_status, ended_at) VALUES
+  (pg_temp.eid(4000), pg_temp.vid(4000), 'new_house', 'auction', 'active', now() + interval '1 day');
+SELECT public.live_source_listings_refresh(p_lots => false);
+SELECT pg_temp.check((SELECT count(*) FROM public.live_source_listings WHERE kind <> 'ask') = (SELECT n FROM lots_before), 'lots carried');
+UPDATE public.live_source_listings SET ends_at = now() - interval '1 minute' WHERE event_id = pg_temp.eid(33);
+SELECT public.live_source_listings_refresh(p_lots => false);
+SELECT pg_temp.check((SELECT count(*) FROM public.live_source_listings WHERE kind <> 'ask') = (SELECT n - 1 FROM lots_before), 'an ended lot leaves');
+SELECT public.live_source_listings_refresh(p_lots => true);
+SELECT pg_temp.check((SELECT count(*) FROM public.live_source_listings WHERE event_id IN (pg_temp.eid(33), pg_temp.eid(4000))) = 2, 'read again');
 
 -- Visitors.
 SET ROLE anon;
 SELECT public.live_source_tree(), public.live_source_listings_read('timed');
 DO $$ BEGIN
   BEGIN PERFORM 1 FROM public.live_source_listings; RAISE EXCEPTION 'anon reads the fold'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-  BEGIN PERFORM public.live_source_listings_refresh(); RAISE EXCEPTION 'anon runs the refresh'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.live_source_listings_refresh(p_lots => true); RAISE EXCEPTION 'anon runs the refresh'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
 
 -- Nothing read at all is a failed read: the last fold stays.
 DELETE FROM public.classified_asks_live; UPDATE public.vehicle_events SET event_status = 'sold';
 DO $$ BEGIN
-  BEGIN PERFORM public.live_source_listings_refresh(); EXCEPTION WHEN raise_exception THEN RETURN; END;
+  BEGIN PERFORM public.live_source_listings_refresh(p_lots => true); EXCEPTION WHEN raise_exception THEN RETURN; END;
   RAISE EXCEPTION 'an empty read emptied the fold';
 END $$;
 SELECT pg_temp.check((SELECT count(*) FROM public.live_source_listings) > 0, 'the last fold stays');
