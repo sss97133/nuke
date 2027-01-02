@@ -110,7 +110,7 @@ export interface DealerFields {
 /** Native publisher assertions, not factory facts or physical-vehicle verification. */
 export function parseDealerListing(html: string, sourceUrl: string): DealerFields {
   const target = dealerListing(sourceUrl);
-  if (!target || new TextEncoder().encode(html).byteLength > 2_097_152) throw Error("dealer_document_invalid");
+  if (!target || new TextEncoder().encode(html).byteLength > 4_194_304) throw Error("dealer_document_invalid");
   const { fetch_url: _fetch, ...listing } = target;
   if (isMotors(listing.platform)) {
     // "$" with no declared currency stays the source's text, as for GR. A page with no Sold badge is not yet "for sale":
