@@ -6,7 +6,8 @@
 // Stops at the limit, at the time budget, after 3 failures in a row, and at once on a 403/429.
 
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
-import { parseSsrPage } from "./ssrPage.ts";
+import { parseLotResult, parseSsrPage } from "./ssrPage.ts";
+import { closeEpisode, saysNotACar, SETTLE_WRITER } from "./closeEpisode.ts";
 import { classifyFailure, recordRevision, reviseRetained } from "../_shared/revisionWorker.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { pcmLandingReceipt } from "./landingReceipt.ts";
@@ -66,6 +67,9 @@ export async function discoverTargets(supabase: any) {
  * done, so nothing read it again after the close: on 2026-12-09, 104 PCARMARKET episodes were 'active' past their end
  * (92 of them with a queue row) and 159 more had no end clock after 14 days. This lane re-reads those lots' /results/
  * page (direct fetch, free, archived) and hands it to the single-lot path, which writes the outcome the page states.
+ * A lot that is not a car has no page the single-lot path can read; its stated result closes its own episode (2026-12-30: 193 of
+ * 227 candidates were watches, tools and signs, read every six hours and never closed).
+ * Every run leaves one extraction_runs row with a count per reason, so a group that never closes shows itself.
  * Candidates are bounded (500) and rotated by a 10-minute slot so an unreadable lot (a watch, a sign) never holds the lane.
  */
 export function settleSlice<T>(rows: T[], max: number, now = Date.now(), take = max): T[] {
@@ -86,11 +90,14 @@ export async function withoutRefused<T extends { source_url: string }>(supabase:
 }
 
 export async function settleEnded(supabase: any, supabaseUrl: string, max: number, delayMs: number, deadline: number) {
-  const out = { candidates: 0, read: 0, settled: 0, still_open: 0, not_vehicle: 0, failed: 0, stopped: null as string | null, errors: [] as string[] };
+  const out = { candidates: 0, read: 0, settled: 0, still_open: 0, not_vehicle: 0, failed: 0, stopped: null as string | null, errors: [] as string[], reasons: {} as Record<string, number> };
   if (max <= 0) return out;
+  const startedAt = new Date().toISOString();
+  const unsettled: { url: string; reason: string }[] = [];
+  const note = (reason: string, url?: string) => { out.reasons[reason] = (out.reasons[reason] ?? 0) + 1; if (url) unsettled.push({ url, reason }); };
   const closedBefore = new Date(Date.now() - 30 * 60_000).toISOString();
   const landedBefore = new Date(Date.now() - 3 * 86_400_000).toISOString();
-  const { data: rows, error } = await supabase.from("vehicle_events").select("id, source_url")
+  const { data: rows, error } = await supabase.from("vehicle_events").select("id, vehicle_id, source_url")
     .eq("source_platform", "pcarmarket").eq("event_status", "active")
     .or(`ended_at.lt.${closedBefore},and(ended_at.is.null,created_at.lt.${landedBefore})`)
     .order("ended_at", { ascending: true, nullsFirst: false }).order("id", { ascending: true }).limit(500);
@@ -98,7 +105,7 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
   out.candidates = rows?.length ?? 0;
   const key = projectSecretKey()!;
   // Three times what one run reads, from the same start, so refused lots do not leave it short.
-  const slice = await withoutRefused(supabase, settleSlice((rows ?? []) as { id: string; source_url: string }[], max, Date.now(), max * 3));
+  const slice = await withoutRefused(supabase, settleSlice((rows ?? []) as { id: string; vehicle_id: string; source_url: string }[], max, Date.now(), max * 3));
   for (const ev of slice.slice(0, max)) {
     if (Date.now() > deadline) { out.stopped = "time_budget"; break; }
     const slug = slugOf(ev.source_url);
@@ -109,7 +116,22 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
       const status = page.statusCode ?? 0;
       if (status === 403 || status === 429) { out.stopped = "blocked_by_source"; break; }
       out.read++;
-      if (!page.html || !page.html.includes("Car Details")) { out.not_vehicle++; await sleep(delayMs); continue; }
+      const missing = status === 404 || status === 410;
+      if (missing || !page.html) { out.not_vehicle++; note(missing ? "page_not_found" : "no_html", ev.source_url); await sleep(delayMs); continue; }
+      if (!page.html.includes("Car Details")) {
+        out.not_vehicle++;
+        const result = parseLotResult(page.html);
+        if (result === "open") { out.still_open++; note("still_open", ev.source_url); }
+        else if (!result) note("no_result_on_page", ev.source_url);
+        else if (!(await saysNotACar(supabase, ev.vehicle_id))) note("kind_says_vehicle", ev.source_url);
+        else {
+          const done = await closeEpisode(supabase, ev.id, (u) => bareSlug(slugOf(u)) === bareSlug(result.slug),
+            { status: result.status, amount: result.amount, endedAt: result.endedAt, basis: "results_page", source: page.url });
+          if (done === "closed") { out.settled++; note("closed_not_a_car"); } else note(done, ev.source_url);
+        }
+        await sleep(delayMs);
+        continue;
+      }
       const res = await fetch(`${supabaseUrl}/functions/v1/import-pcarmarket-listing`, { // guardrail-allow: raw-fetch (our own function)
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, apikey: key },
@@ -117,15 +139,25 @@ export async function settleEnded(supabase: any, supabaseUrl: string, max: numbe
         signal: AbortSignal.timeout(60_000),
       });
       const done = await res.json().catch(() => ({}));
+      if (done.refused) { out.failed++; note(`refused_${done.refused}`, ev.source_url); await sleep(delayMs); continue; }
       if (!res.ok || !done.success || done.event_write_error) throw new Error(`import ${res.status}: ${done.event_write_error ?? done.error ?? "failed"}`);
       const { data: after } = await supabase.from("vehicle_events").select("event_status").eq("id", ev.id).maybeSingle();
-      if (after?.event_status && after.event_status !== "active") out.settled++; else out.still_open++;
+      if (after?.event_status && after.event_status !== "active") { out.settled++; note("closed_car"); }
+      else {
+        out.still_open++;
+        const { data: copies } = await supabase.from("vehicle_events").select("id, event_status").eq("source_platform", "pcarmarket").eq("source_url", ev.source_url);
+        note((copies ?? []).some((c: any) => c.id !== ev.id && c.event_status !== "active") ? "second_copy_open" : "still_open", ev.source_url);
+      }
     } catch (err: any) {
-      out.failed++;
+      out.failed++; note("error", ev.source_url);
       if (out.errors.length < 5) out.errors.push(`${ev.source_url}: ${String(err?.message || err).slice(0, 200)}`);
     }
     await sleep(delayMs);
   }
+  const { error: logError } = await supabase.from("extraction_runs").insert({ source: "pcarmarket-settle", status: out.stopped ?? "completed",
+    started_at: startedAt, completed_at: new Date().toISOString(), vehicles_created: 0, vehicles_updated: 0,
+    metadata: { writer: SETTLE_WRITER, candidates: out.candidates, read: out.read, settled: out.settled, reasons: out.reasons, unsettled } });
+  if (logError) out.errors.push(`settle log: ${logError.message}`.slice(0, 200));
   return out;
 }
 
