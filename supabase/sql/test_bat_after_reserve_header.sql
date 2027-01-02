@@ -86,15 +86,19 @@ CREATE OR REPLACE VIEW vehicle_observations WITH (security_invoker=true) AS
           WHEN accepted THEN 'Sold on 06/01/2024 for $24,000 to example'
           WHEN flaw('no_unit') THEN 'Reserve not met on 06/01/24 at $23,000'
           WHEN flaw('changed_bid') THEN 'Reserve not met on 06/01/24 at USD $22,000'
+          WHEN flaw('unpadded') THEN 'Reserve not met on 6/1/24 at USD $23,000'
+          WHEN flaw('wrong_unpadded') THEN 'Reserve not met on 6/2/24 at USD $23,000'
           ELSE 'Reserve not met on 06/01/24 at USD $23,000' END))))
   END || CASE WHEN flaw('withdrawn_'||name) THEN '{"withdrawn_at":"2024-08-03"}'::jsonb ELSE '{}'::jsonb END structured_data
  FROM frames;
 
+\ir ../migrations/20270102140500_bat_unpadded_reserve_day.sql
+\ir ../migrations/20270102140500_bat_unpadded_reserve_day.sql
 SET ROLE anon;
 DO $test$
 DECLARE key text; h jsonb; f jsonb; negatives int:=0;
 BEGIN
-  FOREACH key IN ARRAY ARRAY['ok','snapshot'] LOOP
+  FOREACH key IN ARRAY ARRAY['ok','snapshot','unpadded'] LOOP
     PERFORM set_config('test.direct',key,false);
     h:=vehicle_profile_read(md5('car')::uuid)#>'{sections,0}';
     f:=h->'header_form';
@@ -119,7 +123,7 @@ BEGIN
     'wrong_sale_time','day_only','other_url','stale_page','extra','missing_miss','missing_witness','missing_html',
     'retired_miss','retired_witness','retired_html','replaced_miss','replaced_witness','replaced_html',
     'withdrawn_witness','withdrawn_miss','withdrawn_html','tracked','page_sale','page_bid','page_unit',
-    'bad_number','bad_digit','changed_bid','changed_sale','changed_day','no_unit','wrong_type',
+    'wrong_unpadded','bad_number','bad_digit','changed_bid','changed_sale','changed_day','no_unit','wrong_type',
     'edited_witness','edited_miss','post_witness','post_miss','hidden_miss','hidden_witness','same_comment'] LOOP
     PERFORM set_config('test.direct',key,false);
     h:=vehicle_profile_read(md5('car')::uuid)#>'{sections,0}';
@@ -127,10 +131,12 @@ BEGIN
       AND h->>'priceLabel'='Last recorded sale',key||h::text;
     negatives:=negatives+1;
   END LOOP;
-  RAISE NOTICE 'Two acceptances and % conflicting states checked as anon',negatives;
+  RAISE NOTICE 'Three acceptances and % conflicting states checked as anon',negatives;
 END
 $test$;
 RESET ROLE;
+\ir ../rollbacks/20270102140500_bat_unpadded_reserve_day_down.sql
+\ir ../rollbacks/20270102140500_bat_unpadded_reserve_day_down.sql
 \ir ../rollbacks/20261223191212_bat_after_reserve_header_down.sql
 \ir ../rollbacks/20261223191212_bat_after_reserve_header_down.sql
 DO $$ BEGIN

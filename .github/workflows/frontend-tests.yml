@@ -933,6 +933,14 @@ jobs:
         run: createdb dm_refinement_bat_profile
       - name: Verify the actual profile migration and replay contract
         run: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_bat_profile -f supabase/sql/test_bat_profile_comment_fold.sql
+      - name: Create disposable native reserve-result header and finish databases
+        run: |
+          createdb dm_refinement_bat_after_reserve_ci
+          createdb dm_refinement_bat_finish_roles_ci
+      - name: Verify native reserve message date variants and source refusal controls
+        run: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_bat_after_reserve_ci -f supabase/sql/test_bat_after_reserve_header.sql
+      - name: Verify reserve-miss finish fold preserves later-sale grade and rejects malformed marker
+        run: psql -X -v ON_ERROR_STOP=1 -d dm_refinement_bat_finish_roles_ci -f supabase/sql/test_bat_reserve_finish_fold.sql
       - name: Verify native listing clocks, source claims and price priority
         run: |
           createdb dm_refinement_native_listing_ci
