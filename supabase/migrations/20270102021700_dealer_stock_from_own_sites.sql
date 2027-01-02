@@ -11,6 +11,9 @@
 --   never be a dealer site (trigger + test). Nothing here reads a marketplace seller name or any eBay field: eBay's API licence
 --   (section 8.1(d)(2), 8.2(a), read 2027-01-02) needs eBay's written permission for seller records made from its data.
 -- Undo: supabase/rollbacks/20270102021700_dealer_stock_from_own_sites_down.sql
+-- Locks: first deployed 2027-01-02 01:10 UTC as one transaction and refused whole by a deadlock (run 53227148830): it held organizations and
+--   waited for vehicles, which the new foreign key needs, while a writer held vehicles and waited for organizations. Now each busy table is
+--   locked in a transaction of its own, and triggers are made with CREATE OR REPLACE, so none has to be dropped. Every part can be run again.
 BEGIN;
 SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '5s';
@@ -23,9 +26,10 @@ COMMENT ON FUNCTION public.dealer_site_host(text) IS 'The website host of an add
 
 CREATE OR REPLACE FUNCTION public.dealer_listing_key(p_url text) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE SET search_path = '' AS $$
-  SELECT nullif(rtrim(regexp_replace(regexp_replace(btrim(p_url), '#.*$', ''), '^https?://(www\.)?', 'https://', 'i'), '/'), '')
+  SELECT nullif(rtrim(coalesce('https://' || regexp_replace(lower(m[1]), '^www\.', '') || m[2], u), '/'), '')
+    FROM (SELECT regexp_replace(btrim(p_url), '#.*$', '') AS u) x, LATERAL (SELECT regexp_match(x.u, '^[Hh][Tt][Tt][Pp][Ss]?://([^/?]+)(.*)$') AS m) y
 $$;
-COMMENT ON FUNCTION public.dealer_listing_key(text) IS 'A dealer page address as dealer_inventory_seen keys it: https, no www, no fragment, no closing slash, so one car page is one row. The address as read is in last_seen_source_url.';
+COMMENT ON FUNCTION public.dealer_listing_key(text) IS 'A dealer page address as dealer_inventory_seen keys it: https, no www, host in lower case, no fragment, no closing slash, so one car page is one row. The address as read is in last_seen_source_url.';
 
 CREATE TABLE IF NOT EXISTS public.dealer_sites (
   host            text PRIMARY KEY CHECK (host = public.dealer_site_host(host)),
@@ -57,8 +61,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-DROP TRIGGER IF EXISTS dealer_sites_refuse_marketplace ON public.dealer_sites;
-CREATE TRIGGER dealer_sites_refuse_marketplace BEFORE INSERT OR UPDATE ON public.dealer_sites
+CREATE OR REPLACE TRIGGER dealer_sites_refuse_marketplace BEFORE INSERT OR UPDATE ON public.dealer_sites
   FOR EACH ROW EXECUTE FUNCTION public.dealer_sites_refuse_marketplace();
 
 -- Hosts that sit on a dealer-typed organization today but are an index, a registry, a club or an auction house.
@@ -92,11 +95,6 @@ EXCEPTION WHEN OTHERS THEN
   RAISE WARNING 'dealer_sites_from_organization %: %', NEW.id, SQLERRM;
   RETURN NULL;
 END $$;
-DROP TRIGGER IF EXISTS dealer_sites_from_organization ON public.organizations;
-CREATE TRIGGER dealer_sites_from_organization AFTER INSERT OR UPDATE OF website, business_type, entity_type ON public.organizations
-  FOR EACH ROW WHEN (NEW.website IS NOT NULL
-    AND (NEW.business_type = 'dealer' OR NEW.entity_type IN ('dealer', 'dealer_group', 'franchise_dealer', 'consignment_dealer')))
-  EXECUTE FUNCTION public.dealer_sites_from_organization();
 
 -- Sites NUKE already reads as a dealer's (observation_sources, species dealer), now and each time a reader is added: the organization the
 -- source names, else the one that has that website, whatever its type; where there is none, the dealer gets a record, not public until
@@ -139,6 +137,13 @@ END $$;
 COMMENT ON FUNCTION public.dealer_sites_from_sources() IS 'Gives every dealer source NUKE reads (observation_sources) its dealer_sites row, making a non-public dealer organization where none exists. Returns how many sites it added.';
 SELECT public.dealer_sites_from_sources();
 
+COMMIT;
+
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
+-- vehicles first: the new foreign key needs it, and a writer of cars must never wait on us while we wait on it
+LOCK TABLE public.vehicles IN SHARE ROW EXCLUSIVE MODE;
 -- One row per dealer and car page: the existing table, with the price and the day the car left.
 -- Nothing in the app reads this table; it is about to carry vehicle ids, so it stops being readable by anyone signed out.
 DROP POLICY IF EXISTS "Public can view dealer inventory seen" ON public.dealer_inventory_seen;
@@ -152,7 +157,8 @@ ALTER TABLE public.dealer_inventory_seen
   ADD COLUMN IF NOT EXISTS left_at timestamptz,
   ADD COLUMN IF NOT EXISTS left_basis text,
   ADD COLUMN IF NOT EXISTS status_at timestamptz,
-  ADD COLUMN IF NOT EXISTS price_at timestamptz;
+  ADD COLUMN IF NOT EXISTS price_at timestamptz,
+  ADD COLUMN IF NOT EXISTS full_read_at timestamptz;
 CREATE INDEX IF NOT EXISTS dealer_inventory_seen_vehicle_idx ON public.dealer_inventory_seen (vehicle_id) WHERE vehicle_id IS NOT NULL;
 ALTER TABLE public.dealer_inventory_seen DROP CONSTRAINT IF EXISTS dealer_inventory_seen_last_seen_status_check;
 ALTER TABLE public.dealer_inventory_seen ADD CONSTRAINT dealer_inventory_seen_last_seen_status_check
@@ -165,6 +171,7 @@ COMMENT ON COLUMN public.dealer_inventory_seen.left_at IS 'When the car was firs
 COMMENT ON COLUMN public.dealer_inventory_seen.left_basis IS 'stated = the page or listing says sold or ended; not_in_full_read = missing from a complete read of the dealer''s stock.';
 COMMENT ON COLUMN public.dealer_inventory_seen.status_at IS 'When last_seen_status was true: the sighting that said it, or the complete read that missed the car. Older evidence never changes the status. Null on rows from early 2026: last_seen_at stands in.';
 COMMENT ON COLUMN public.dealer_inventory_seen.price_at IS 'When last_price was read. A reading of the page without its price does not move it, and an older price never replaces a newer one.';
+COMMENT ON COLUMN public.dealer_inventory_seen.full_read_at IS 'The newest complete read of the dealer''s stock that saw this page; null when none did.';
 
 -- The 1,389 rows already here were read between 2025-12-14 and 2026-02-17 and never again: nobody knows whether those cars are still
 -- for sale, so they stop counting as in stock until the dealer's site is read. Same key as new rows, so a car still there keeps its first day.
@@ -175,6 +182,11 @@ UPDATE public.dealer_inventory_seen d
                           THEN d.listing_url ELSE coalesce(public.dealer_listing_key(d.listing_url), d.listing_url) END
  WHERE d.last_seen_status = 'in_stock' AND d.last_seen_at < '2026-06-01';
 
+COMMIT;
+
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
 -- One sighting of one car. Older sightings never overwrite newer ones; a car seen again after it left is back in stock, but only by a
 -- sighting later than the read that missed it.
 CREATE OR REPLACE FUNCTION public.dealer_stock_seen(p_organization_id uuid, p_url text, p_seen_at timestamptz, p_status text,
@@ -261,21 +273,8 @@ EXCEPTION WHEN OTHERS THEN
   RETURN NULL;
 END $$;
 
-DROP TRIGGER IF EXISTS trg_vehicle_events_name_site_dealer ON public.vehicle_events;
-CREATE TRIGGER trg_vehicle_events_name_site_dealer BEFORE INSERT OR UPDATE OF source_url, current_price, event_status, metadata ON public.vehicle_events
-  FOR EACH ROW WHEN (NEW.source_organization_id IS NULL AND NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
-    AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
-  EXECUTE FUNCTION public.vehicle_events_name_site_dealer();
-
-DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock ON public.vehicle_events;
-CREATE TRIGGER trg_vehicle_events_dealer_stock
-  AFTER INSERT OR UPDATE OF vehicle_id, source_url, source_organization_id, current_price, event_status, ended_at, sold_at, metadata ON public.vehicle_events
-  FOR EACH ROW WHEN (NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
-    AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
-  EXECUTE FUNCTION public.vehicle_events_dealer_stock();
-
 -- A listing whose address is corrected, or that is withdrawn, no longer speaks for its old page: the stock row goes with it, unless another
--- listing is from the same page. Rows that came only from a reading of the dealer's stock (no vehicle_id) are left alone.
+-- listing is from the same page or the dealer's latest complete read saw it. Rows that came only from a reading of the dealer's stock (no vehicle_id) are left alone.
 CREATE OR REPLACE FUNCTION public.vehicle_events_dealer_stock_retire() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE v_key text := dealer_listing_key(OLD.source_url); v_rest text := regexp_replace(dealer_listing_key(OLD.source_url), '^https://', '');
@@ -283,6 +282,7 @@ BEGIN
   IF TG_OP = 'UPDATE' AND dealer_listing_key(NEW.source_url) IS NOT DISTINCT FROM v_key THEN RETURN NULL; END IF;
   DELETE FROM dealer_inventory_seen d USING dealer_sites s
    WHERE s.host = dealer_site_host(OLD.source_url) AND d.dealer_id = s.organization_id AND d.listing_url = v_key AND d.vehicle_id IS NOT NULL
+     AND (d.full_read_at IS NULL OR d.full_read_at < s.last_full_read_at)
      AND NOT EXISTS (SELECT 1 FROM vehicle_events e WHERE e.event_type IN ('listing', 'dealer_listing') AND e.source_url = ANY (
            SELECT p || v_rest || t FROM unnest(ARRAY['https://www.', 'https://', 'http://www.', 'http://']) p, unnest(ARRAY['', '/']) t));
   RETURN NULL;
@@ -290,11 +290,6 @@ EXCEPTION WHEN OTHERS THEN
   RAISE WARNING 'vehicle_events_dealer_stock_retire %: %', OLD.id, SQLERRM;
   RETURN NULL;
 END $$;
-DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock_retire ON public.vehicle_events;
-CREATE TRIGGER trg_vehicle_events_dealer_stock_retire AFTER DELETE OR UPDATE OF source_url ON public.vehicle_events
-  FOR EACH ROW WHEN (OLD.source_url IS NOT NULL AND OLD.event_type IN ('listing', 'dealer_listing')
-    AND OLD.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
-  EXECUTE FUNCTION public.vehicle_events_dealer_stock_retire();
 
 -- A reader that has read a dealer's whole stock says so, with every car page it saw. Cars it did not see have left.
 -- A read that found under half of what was in stock (ten cars or more, seen in the last 90 days) is taken as a broken read and closes
@@ -315,6 +310,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'why', 'short read', 'in_stock', v_in, 'seen_again', v_still, 'read', coalesce(cardinality(v_keys), 0));
   END IF;
   PERFORM dealer_stock_seen(v_org, u, p_read_at, 'in_stock') FROM unnest(v_urls) u;
+  UPDATE dealer_inventory_seen SET full_read_at = greatest(full_read_at, p_read_at) WHERE dealer_id = v_org AND listing_url = ANY (v_keys);
   UPDATE dealer_inventory_seen SET last_seen_status = 'gone', left_at = CASE WHEN last_seen_at >= p_read_at - interval '90 days' THEN p_read_at END, left_basis = 'not_in_full_read', status_at = p_read_at
    WHERE dealer_id = v_org AND last_seen_status IN ('in_stock', 'unknown') AND last_seen_at < p_read_at AND dealer_site_host(listing_url) = dealer_site_host(p_host);
   GET DIAGNOSTICS v_gone = ROW_COUNT;
@@ -377,6 +373,38 @@ REVOKE ALL ON FUNCTION public.dealer_stock_seen(uuid,text,timestamptz,text,numer
 GRANT EXECUTE ON FUNCTION public.dealer_stock_seen(uuid,text,timestamptz,text,numeric,uuid,timestamptz,timestamptz),
   public.dealer_stock_close(text,text[],timestamptz), public.dealer_stock_link_tick(integer), public.dealer_sites_from_sources() TO service_role;
 
+COMMIT;
+
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
+CREATE OR REPLACE TRIGGER dealer_sites_from_organization AFTER INSERT OR UPDATE OF website, business_type, entity_type ON public.organizations
+  FOR EACH ROW WHEN (NEW.website IS NOT NULL
+    AND (NEW.business_type = 'dealer' OR NEW.entity_type IN ('dealer', 'dealer_group', 'franchise_dealer', 'consignment_dealer')))
+  EXECUTE FUNCTION public.dealer_sites_from_organization();
+COMMIT;
+
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
+CREATE OR REPLACE TRIGGER trg_vehicle_events_name_site_dealer BEFORE INSERT OR UPDATE OF source_url, current_price, event_status, metadata ON public.vehicle_events
+  FOR EACH ROW WHEN (NEW.source_organization_id IS NULL AND NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
+    AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
+  EXECUTE FUNCTION public.vehicle_events_name_site_dealer();
+CREATE OR REPLACE TRIGGER trg_vehicle_events_dealer_stock
+  AFTER INSERT OR UPDATE OF vehicle_id, source_url, source_organization_id, current_price, event_status, ended_at, sold_at, metadata ON public.vehicle_events
+  FOR EACH ROW WHEN (NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
+    AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
+  EXECUTE FUNCTION public.vehicle_events_dealer_stock();
+CREATE OR REPLACE TRIGGER trg_vehicle_events_dealer_stock_retire AFTER DELETE OR UPDATE OF source_url ON public.vehicle_events
+  FOR EACH ROW WHEN (OLD.source_url IS NOT NULL AND OLD.event_type IN ('listing', 'dealer_listing')
+    AND OLD.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
+  EXECUTE FUNCTION public.vehicle_events_dealer_stock_retire();
+COMMIT;
+
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
 SELECT cron.schedule('dealer-stock-link', '2-59/5 * * * *',
   $c$SET client_min_messages = error; SET statement_timeout = '20s'; SET lock_timeout = '3s'; SELECT public.dealer_stock_link_tick(5);$c$);
 DO $reg$ BEGIN
