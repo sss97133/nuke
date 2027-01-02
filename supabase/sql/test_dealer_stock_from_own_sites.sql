@@ -75,7 +75,7 @@ END $t$;
 
 BEGIN;
 DO $t$
-DECLARE o uuid := gen_random_uuid(); v uuid; r record; j jsonb; n int;
+DECLARE o uuid := gen_random_uuid(); v uuid; w uuid; r record; j jsonb; n int;
   u text := 'https://www.testdealer-zz.com/cars/'; k text := 'https://testdealer-zz.com/cars/';
 BEGIN
   INSERT INTO organizations (id, business_name, business_type, website) VALUES (o, 'Test Dealer ZZ', 'dealer', 'https://www.testdealer-zz.com/inventory');
@@ -155,6 +155,20 @@ BEGIN
   SELECT * INTO r FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'old';
   ASSERT r.last_seen_status = 'gone' AND r.left_at IS NULL AND r.last_seen_at < now() - interval '299 days', 'an old sale stays old';
   ASSERT (SELECT left_30d FROM dealer_stock WHERE organization_id = o) = 1, 'and is not counted as leaving this month';
+  -- a sale read late keeps the day it was read, and does not override newer news
+  INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, created_at, metadata)
+  VALUES (v, 'Test Dealer ZZ', u || 'late', 'zzlate', 'listing', 'active', now() - interval '200 days', '{}'),
+         (v, 'Test Dealer ZZ', u || 'later', 'zzlater', 'listing', 'active', now() - interval '200 days', '{}');
+  PERFORM dealer_stock_seen(o, u || 'later', now(), 'in_stock');
+  UPDATE vehicle_events SET event_status = 'sold', metadata = jsonb_build_object('source_observed_at', now() - interval '100 days') WHERE source_listing_id IN ('zzlate', 'zzlater');
+  SELECT * INTO r FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'late';
+  ASSERT r.last_seen_status = 'sold' AND r.left_at = now() - interval '100 days', 'left when it was read as sold';
+  ASSERT (SELECT last_seen_status = 'in_stock' AND left_at IS NULL FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'later'), 'late news loses to newer news';
+  DELETE FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'later';
+  -- two car records merged: the stock row follows its listing
+  INSERT INTO vehicles DEFAULT VALUES RETURNING id INTO w;
+  UPDATE vehicle_events SET vehicle_id = w WHERE source_listing_id = 'zz1';
+  ASSERT (SELECT vehicle_id = w AND last_seen_status = 'sold' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '1'), 'the stock row names the car that stays';
   -- a page that does not say stays unstated until a complete read
   INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, metadata)
   VALUES (v, 'Test Dealer ZZ', u || 'un', 'zzun', 'listing', 'unknown', '{}');

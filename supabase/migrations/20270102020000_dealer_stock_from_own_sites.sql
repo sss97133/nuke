@@ -220,7 +220,8 @@ LANGUAGE sql STABLE SET search_path = public, pg_temp AS $$
 $$;
 
 -- As a listing lands, or is read again: name the dealer whose site it came from, then record the sighting. Both are skipped for the marketplaces
--- and auction houses that make up almost all landings, and neither can stop a listing from landing.
+-- and auction houses that make up almost all landings, and neither can stop a listing from landing. When two car records are merged, the
+-- stock row follows its listing to the car that stays.
 CREATE OR REPLACE FUNCTION public.vehicle_events_name_site_dealer() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 BEGIN
@@ -242,10 +243,12 @@ BEGIN
     v_st := dealer_stock_event_status(NEW.event_status, NEW.ended_at, NEW.sold_at);
     v_seen := dealer_stock_event_seen_at(NEW.metadata, NEW.ended_at, NEW.sold_at, NEW.created_at);
     v_left := coalesce(NEW.ended_at, NEW.sold_at);
-    -- A listing that turns sold or ended in this write left today; one already so when first read left on a day nobody knows.
+    -- A listing that turns sold or ended in this write left when that was read: the page's clock where this write brings a new one, else
+    -- today. One already so when first read left on a day nobody knows.
     IF TG_OP = 'UPDATE' AND v_left IS NULL AND v_st IN ('sold', 'gone')
        AND dealer_stock_event_status(OLD.event_status, OLD.ended_at, OLD.sold_at) NOT IN ('sold', 'gone') THEN
-      v_left := now(); v_seen := now();
+      IF v_seen IS NOT DISTINCT FROM dealer_stock_event_seen_at(OLD.metadata, OLD.ended_at, OLD.sold_at, OLD.created_at) THEN v_seen := now(); END IF;
+      v_left := v_seen;
     END IF;
     PERFORM dealer_stock_seen(v_org, NEW.source_url, v_seen, v_st, NEW.current_price, NEW.vehicle_id,
       least(NEW.created_at, safe_to_timestamptz(NEW.metadata ->> 'listing_posted_at')), v_left);
@@ -264,7 +267,7 @@ CREATE TRIGGER trg_vehicle_events_name_site_dealer BEFORE INSERT OR UPDATE OF so
 
 DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock ON public.vehicle_events;
 CREATE TRIGGER trg_vehicle_events_dealer_stock
-  AFTER INSERT OR UPDATE OF source_url, source_organization_id, current_price, event_status, ended_at, sold_at, metadata ON public.vehicle_events
+  AFTER INSERT OR UPDATE OF vehicle_id, source_url, source_organization_id, current_price, event_status, ended_at, sold_at, metadata ON public.vehicle_events
   FOR EACH ROW WHEN (NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
     AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
   EXECUTE FUNCTION public.vehicle_events_dealer_stock();
