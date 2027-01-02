@@ -1,5 +1,15 @@
-import { assertEquals } from "jsr:@std/assert@1";
-import { isWaitingCardsFeed, readWaitingCards, waitingUrls, WAITING_CARDS_STRATEGY } from "./waitingCards.ts";
+import { assert, assertEquals } from "jsr:@std/assert@1";
+import {
+  isWaitingCardsFeed,
+  msUntilNextCraigslistPoll,
+  otherCraigslistRunActive,
+  OTHER_RUN_WINDOW_MS,
+  readWaitingCards,
+  waitingReadStopAt,
+  waitingUrls,
+  WAITING_CARDS_STRATEGY,
+} from "./waitingCards.ts";
+const equal = assertEquals;
 import { type LedgerKnown, planIngests } from "./ledger.ts";
 
 const a = "https://www.craigslist.org/view/d/tucson-1971-chevrolet-c10/aUck3wZD8bxwjcsNJeJhHF";
@@ -49,4 +59,37 @@ Deno.test("the plan reads the window in its order and leaves a ledgered failure 
   const plan = planIngests([a, b, c], new Set(), ledger, now, 20, null);
   assertEquals(plan.toIngest, [b, c]);
   assertEquals(plan.backoff, 1);
+});
+
+Deno.test("the run's stop time is fixed at its start: 20 s before the next poll-craigslist minute", () => {
+  const at = (m: number, s: number) => Date.UTC(2027, 0, 2, 0, m, s);
+  equal(msUntilNextCraigslistPoll(at(25, 0)), 300_000);
+  equal(msUntilNextCraigslistPoll(at(28, 40)), 80_000);
+  equal(waitingReadStopAt(at(28, 40)), at(29, 40));
+  equal(waitingReadStopAt(at(29, 45)), at(29, 40), "a run that starts inside the margin reads nothing");
+  // The stop does not move with the clock: a read that ends at 00:30:05 is still past the 00:29:40 stop.
+  const stop = waitingReadStopAt(at(27, 0));
+  assert(at(29, 39) < stop && at(30, 5) >= stop);
+});
+
+const runsClient = (answer: { data: unknown; error: unknown } | "throw") => {
+  const seen: unknown[][] = [];
+  const chain: Record<string, unknown> = {};
+  for (const m of ["select", "eq", "neq", "gte", "contains", "limit"]) {
+    chain[m] = (...args: unknown[]) => { seen.push([m, ...args]); return chain; };
+  }
+  chain.then = (ok: (v: unknown) => unknown, bad: (e: unknown) => unknown) =>
+    answer === "throw" ? Promise.reject(new Error("boom")).then(ok, bad) : Promise.resolve(answer).then(ok, bad);
+  return { client: { from: (t: string) => { seen.push(["from", t]); return chain; } }, seen };
+};
+
+Deno.test("another Craigslist run in progress holds the reader back; an unreadable answer holds it back too", async () => {
+  const now = Date.UTC(2027, 0, 2, 0, 28, 30);
+  const busy = runsClient({ data: [{ id: "other" }], error: null });
+  equal(await otherCraigslistRunActive(busy.client, "mine", now), true);
+  assert(busy.seen.some((c) => c[0] === "neq" && c[2] === "mine"), "its own receipt is left out");
+  assert(busy.seen.some((c) => c[0] === "gte" && c[2] === new Date(now - OTHER_RUN_WINDOW_MS).toISOString()));
+  equal(await otherCraigslistRunActive(runsClient({ data: [], error: null }).client, "mine", now), false);
+  equal(await otherCraigslistRunActive(runsClient({ data: null, error: { message: "timeout" } }).client, "mine", now), true);
+  equal(await otherCraigslistRunActive(runsClient("throw").client, "mine", now), true);
 });

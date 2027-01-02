@@ -39,9 +39,9 @@ struct OrbInside: View {
         .font(.body.weight(.medium)).buttonStyle(.plain)
     }
 
-    /// The same mark again goes back to asking.
+    /// The same mark again goes from a car to the app's places, and from there back to asking.
     private func part(_ face: Orb.Face, _ symbol: String, _ label: String) -> some View {
-        Button { orb.face = orb.face == face ? .ask : face; MarbleLight.shared.pluck(0.15) } label: {
+        Button { if face == .tools, orb.face == face, orb.car != nil { orb.car = nil } else { orb.face = orb.face == face ? .ask : face }; MarbleLight.shared.pluck(0.15) } label: {
             Image(systemName: symbol).symbolVariant(orb.face == face ? .fill : .none).frame(width: 44, height: 44).contentShape(.circle)
                 .overlay(alignment: .topTrailing) { if face == .done, !orb.waiting.isEmpty { Circle().fill(.orange).frame(width: 8, height: 8).offset(x: -8, y: 9) } }
         }
@@ -208,25 +208,25 @@ private struct OrbKeyStyle: ButtonStyle {
 private struct OrbTools: View {
     private let orb = Orb.shared
     @EnvironmentObject private var session: SessionStore
+    /// The question to the seller, read before it is taken along.
+    @State private var question = false
 
     var body: some View {
         VStack(spacing: 6) {
             if let car = orb.car {
                 HStack(spacing: 4) {
-                    Text(car.name ?? "This car").font(.headline).lineLimit(1)
+                    Text(car.name ?? orb.known[car.id]?.name ?? "This car").font(.headline).lineLimit(1)
                     Button { orb.car = nil } label: { Image(systemName: "xmark.circle.fill").opacity(0.7).frame(width: 36, height: 36).contentShape(.circle) }.accessibilityLabel("Let go of this car")
                 }
-                .frame(maxWidth: 300).padding(.top, 8).accessibilityIdentifier("orb.car")
-                HStack(spacing: 6) {
-                    tool("Open", "arrow.up.forward") { orb.hand("open_car", car: car) }
-                    if session.isSignedIn { tool("Save", "bookmark") { orb.hand("save_car", car: car, args: OrbArgs(on: true)); orb.face = .done } }
-                    tool("More like it", "car.2") { orb.hand("show_cars", args: OrbArgs(words: car.name ?? "")) }.disabled(car.name == nil)
-                }
-                if session.isSignedIn {
-                    HStack(spacing: 6) {
-                        tool("Worth", "dollarsign") { orb.ask("What is this \(car.name ?? "car") worth?") }
-                        tool("Bids", "chart.xyaxis.line") { orb.ask("How did the bidding go on this \(car.name ?? "car")?") }
-                        tool("History", "clock") { orb.ask("What is the history of this \(car.name ?? "car")?") }
+                .frame(maxWidth: 290).padding(.top, 4).accessibilityIdentifier("orb.car")
+                if question, let read = orb.known[car.id], let words = read.ask_seller, let url = read.url.flatMap(URL.init) { OrbToSeller(words: words, url: url) { question = false } } else {
+                    says(car)
+                    HStack(spacing: 0) {
+                        if OrbCars.page() == nil { tool("Open", "arrow.up.forward") { orb.hand("open_car", car: car) } }
+                        else { tool("More like it", "car.2") { orb.hand("show_cars", args: OrbArgs(words: car.name ?? "")) }.disabled(car.name == nil) }
+                        if session.isSignedIn { tool("Save", "bookmark") { orb.hand("save_car", car: car, args: OrbArgs(on: true)); orb.face = .done } }
+                        if orb.known[car.id]?.ask_seller != nil, orb.known[car.id]?.url != nil { tool("Seller", "bubble") { question = true } }
+                        tool("Ask", "keyboard") { orb.typing = true; orb.face = .ask }
                     }
                 }
             } else {
@@ -235,6 +235,20 @@ private struct OrbTools: View {
                 Text("Hold the orb over a car to take that car apart.").font(.footnote).multilineTextAlignment(.center).opacity(0.75).frame(width: 220).padding(.top, 8)
             }
         }
+        .task(id: orb.car?.id) { question = false; if let car = orb.car { await orb.learn(car) } }
+    }
+
+    private func says(_ car: Orb.Car) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 7) {
+                if let read = orb.known[car.id] {
+                    ForEach(Array(read.says.enumerated()), id: \.offset) { n, s in Text(s.says).font(n == 0 ? .subheadline.weight(.semibold) : .subheadline) }
+                    if read.says.isEmpty { Text("No price, sale or ad is kept for this car.").font(.subheadline).opacity(0.75) }
+                } else if orb.unread == car.id { Text("Nothing could be read on this car.").font(.subheadline).opacity(0.75) } else { ProgressView().frame(maxWidth: .infinity).padding(.top, 20) }
+            }
+            .frame(width: 284, alignment: .leading)
+        }
+        .frame(height: 138).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize).accessibilityIdentifier("orb.says")
     }
 
     private var profile: some View { tool(session.isSignedIn ? "Profile" : "Account", "person.crop.circle", "nuke.profile") { orb.hand("go", args: OrbArgs(place: "profile")) } }
@@ -242,9 +256,24 @@ private struct OrbTools: View {
     private func tool(_ title: String, _ symbol: String, _ id: String? = nil, _ act: @escaping () -> Void) -> some View {
         Button { MarbleLight.shared.pluck(0.3); act() } label: {
             VStack(spacing: 6) { Image(systemName: symbol).font(.title2).frame(height: 28); Text(title).font(.caption) }
-                .frame(width: 92, height: 72).contentShape(.rect)
+                .frame(width: orb.car == nil ? 92 : 74, height: 72).contentShape(.rect)
         }
         .buttonStyle(.plain).accessibilityIdentifier(id ?? "orb.tool.\(title.lowercased())")
+    }
+}
+
+/// A question made of what the ad leaves out. Most ads take it only on their own page, so it goes along on the clipboard; the person sends it.
+private struct OrbToSeller: View {
+    let words: String
+    let url: URL
+    let done: () -> Void
+    @Environment(\.openURL) private var openURL
+    var body: some View {
+        VStack(spacing: 10) {
+            ScrollView { Text(words).font(.subheadline).frame(width: 280, alignment: .leading).accessibilityIdentifier("orb.question") }.frame(height: 138).scrollIndicators(.hidden)
+            Button("Copy and open the ad") { UIPasteboard.general.string = words; done(); openURL(url) }.buttonStyle(.borderedProminent).tint(.accentColor).accessibilityIdentifier("orb.toSeller")
+            Button("Back", action: done).font(.subheadline)
+        }
     }
 }
 

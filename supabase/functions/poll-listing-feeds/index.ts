@@ -30,7 +30,7 @@
 import { runCraigslistCards } from "./cards.ts";
 import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
 import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
-import { isWaitingCardsFeed, readWaitingCards, type WaitingCardsReceipt } from "./waitingCards.ts";
+import { isWaitingCardsFeed, otherCraigslistRunActive, readWaitingCards, waitingReadStopAt, type WaitingCardsReceipt } from "./waitingCards.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
@@ -643,6 +643,7 @@ export async function pollFirecrawlHtmlFeed(
   let ccReplayAvailable = false;
   // Its URLs come from the database, not a page, so no search page is fetched, and no score reorders them (waitingCards.ts).
   const waitingCards = feed.source_slug === "craigslist" && isWaitingCardsFeed(feed);
+  const waitingStopAt = waitingCards ? waitingReadStopAt(Date.now()) : Number.POSITIVE_INFINITY;
 
   if (waitingCards) {
     const read = await readWaitingCards(supabase, Math.max(1, Math.min(5000, budget.remainingMs() - 15_000)));
@@ -1177,6 +1178,8 @@ export async function pollFirecrawlHtmlFeed(
       }
       if (selection.mode === "pinned") ccPin = selection.pin;
     }
+    // The waiting-card reader leaves the site to poll-craigslist at its minute (waitingCards.ts).
+    if (waitingCards && Date.now() >= waitingStopAt) { result.deferred_reason = "craigslist_poll_next"; break; }
     const grant = budget.reserve(feed.source_slug);
     if (!grant) { result.deferred_reason = budget.refusal(feed.source_slug); break; }
     const attemptStarted = Date.now();
@@ -1457,6 +1460,14 @@ Deno.serve(async (req) => {
     const dueFeeds = selectIntakeFeeds(feeds.slice(0, 2000), batchSize, throttle, Date.now(), force);
     await runReceipt.select(dueFeeds, feeds.length <= 2000, throttle);
     budget.shareAcrossSources(new Set(dueFeeds.map((f: any) => f.source_slug)).size);
+
+    // The waiting-card reader never reads while another Craigslist run is reading (waitingCards.ts): it waits for its next turn.
+    if (feedId && dueFeeds.some(isWaitingCardsFeed) && await otherCraigslistRunActive(supabase, runReceipt.id, Date.now())) {
+      await runReceipt.finish('completed', 'craigslist_run_in_progress');
+      return new Response(JSON.stringify({ success: true, feeds_polled: 0, status: "deferred",
+        message: "Another Craigslist run is reading; the waiting-card reader waits for its next turn", receipt_id: runReceipt.id }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } });
+    }
 
     if (dueFeeds.length === 0) {
       await runReceipt.finish('completed', 'no_due_targets');

@@ -52,21 +52,25 @@ struct LivingMarble: View {
 
     var body: some View {
         if reduceMotion || MarbleMotion.isStill {
-            Image("NukeMarble").resizable().interpolation(.high).scaledToFit().frame(width: size, height: size)
+            // On the glass the light stands still; the picture would fill the glass and hide the page under it.
+            if onGlass { drawn().frame(width: size, height: size) } else { Image("NukeMarble").resizable().interpolation(.high).scaledToFit().frame(width: size, height: size) }
         } else {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: phase != .active)) { time in
-                let light = MarbleLight.shared
-                let _ = light.step(to: time.date)
-                let wave = light.string.waves(leanX: light.lean.x), heat = light.string.heat
-                Color.black.frame(width: size * 1.25, height: size * 1.25)
-                    .colorEffect(ShaderLibrary.nukeMarble(
-                        .float2(size * 1.25, size * 1.25), .float(scale), .float3(wave[0], wave[1], wave[2]), .float3(wave[3], wave[4], wave[5]),
-                        .float4(light.lean.y * 0.38 * (level == 0 ? 1 : 0.4) + level, heat, light.string.hit * 0.7, 0.6 + 0.4 * min(1, max(0, heat - 0.3) * 1.6)),
-                        .float(light.string.phase * (1 + heat * 2)), .float(onGlass ? 1 : 0)))
+                let _ = MarbleLight.shared.step(to: time.date)
+                drawn()
             }
             .frame(width: size, height: size)
             .onAppear { FoilLight.shared.attach() }
             .onDisappear { FoilLight.shared.detach() }
         }
+    }
+
+    private func drawn() -> some View {
+        let light = MarbleLight.shared, wave = light.string.waves(leanX: light.lean.x), heat = light.string.heat
+        return Color.black.frame(width: size * 1.25, height: size * 1.25)
+            .colorEffect(ShaderLibrary.nukeMarble(
+                .float2(size * 1.25, size * 1.25), .float(scale), .float3(wave[0], wave[1], wave[2]), .float3(wave[3], wave[4], wave[5]),
+                .float4(light.lean.y * 0.38 * (level == 0 ? 1 : 0.4) + level, heat, light.string.hit * 0.7, 0.6 + 0.4 * min(1, max(0, heat - 0.3) * 1.6)),
+                .float(light.string.phase * (1 + heat * 2)), .float(onGlass ? 1 : 0)))
     }
 }

@@ -12,6 +12,8 @@ interface DealerSite {
   flow?: FlowSite;
   /** The page that lists what is still for sale: an inventory page, or a sitemap of current cars. */
   current?: string;
+  /** Its sitemap opens with the cars for sale in number order, then starts the numbers again with the sold ones. */
+  forSaleFirst?: boolean;
   /** What observation_sources says the site is. A dealer's own stock unless named. */
   species?: "classifieds" | "aggregator";
   /** A labelled site: its listing path (the last group is the stock id unless `id` says otherwise) and how its page reads. */
@@ -53,6 +55,7 @@ export const dealerParserVersion = (platform: DealerPlatform): string =>
   ({ motors: MOTORS_PARSER, labelled: LABELLED_PARSER, flow: FLOW_PARSER, microdata: DEALER_PARSER })[siteOf(platform).layout ?? "microdata"];
 /** The poller takes every address on the list page that is one of the site's own listings, so the feed row needs no pattern. */
 export const dealerOwnLinks = (platform: DealerPlatform): boolean => dealerPreferredFirst(platform) || siteOf(platform).layout === "flow";
+export const dealerForSaleFirst = (platform: DealerPlatform): boolean => siteOf(platform).forSaleFirst === true;
 export function dealerHost(url: string): DealerPlatform | null {
   try {
     const host = new URL(url).hostname.replace(/^www\./, "");
@@ -110,7 +113,7 @@ export interface DealerFields {
 /** Native publisher assertions, not factory facts or physical-vehicle verification. */
 export function parseDealerListing(html: string, sourceUrl: string): DealerFields {
   const target = dealerListing(sourceUrl);
-  if (!target || new TextEncoder().encode(html).byteLength > 2_097_152) throw Error("dealer_document_invalid");
+  if (!target || new TextEncoder().encode(html).byteLength > 4_194_304) throw Error("dealer_document_invalid");
   const { fetch_url: _fetch, ...listing } = target;
   if (isMotors(listing.platform)) {
     // "$" with no declared currency stays the source's text, as for GR. A page with no Sold badge is not yet "for sale":

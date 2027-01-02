@@ -24,9 +24,9 @@ export async function onCurrentInventory(platform: DealerPlatform, url: string, 
   const dealer = DEALERS[platform];
   if (!("current" in dealer)) return null;
   const first = new URL(dealer.current);
-  const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const literal = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // An inventory page can link its cars by path alone.
-  const path = escaped.slice(new URL(url).origin.length);
+  const escaped = literal(url), path = literal(url.slice(new URL(url).origin.length));
   const linked = new RegExp(`href=["'](?:${escaped}|${path})/?["']|<loc>\\s*${escaped}/?\\s*</loc>`, "i");
   for (let page = 1; page <= 5; page++) {
     const address = page === 1 ? first.href : `${first.origin}${first.pathname}page/${page}/${first.search}`;
