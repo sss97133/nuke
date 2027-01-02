@@ -126,6 +126,8 @@ export function purplewaveObservation(lot: ReturnType<typeof purplewaveLot>, veh
       auction_id: lot.auction, native_item_id: lot.item, current_bid: lot.bid, bid_count: lot.count,
       currency: "USD", currency_source: CURRENCY_SOURCE,
       vin: lot.vin, vin_evidence: lot.vin_evidence,
+      ...(lot.mileage !== null ? { mileage: lot.mileage, mileage_evidence: "house label: Miles: <n> on odometer" } : {}),
+      ...(lot.transmission ? { transmission: lot.transmission } : {}),
       auction_end_date: lot.end, latest_bid_at: lot.bidAt, source_event_time_status: "snapshot_not_event",
       source_payload: lot.raw },
     extraction_metadata: { clock_basis: "public_api_received_at", received_at: lot.readAt, source_page_capture: lot.pageCapture,
@@ -172,6 +174,8 @@ export async function landPurplewaveLot(client: any, lot: ReturnType<typeof purp
   const identity = await db.functions.invoke("ingest", { body: { url: lot.url, enrich: false,
     year: lot.year, make: lot.make, model: lot.model, description: lot.description || lot.title,
     ...(lot.vin ? { vin: lot.vin } : {}),
+    ...(lot.mileage !== null ? { mileage: lot.mileage } : {}),
+    ...(lot.transmission ? { transmission: lot.transmission } : {}),
     ...(lot.image ? { image_url: lot.image, image_urls: lot.images } : {}) } });
   const vehicleId = identity.data?.vehicle_id;
   if (!identity.error && identity.data?.status === "rejected"
