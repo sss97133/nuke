@@ -5,8 +5,9 @@ DO $$ BEGIN
    RAISE EXCEPTION 'Use the dedicated disposable fixture database';
  END IF;
 END $$;
+CREATE TABLE public.vehicles (id uuid PRIMARY KEY);
 CREATE TABLE public.auction_events (
- id uuid PRIMARY KEY, vehicle_id uuid, source text, source_url text, outcome text,
+ id uuid PRIMARY KEY, vehicle_id uuid REFERENCES public.vehicles(id), source text, source_url text, outcome text,
  auction_end_date timestamptz, high_bid numeric, winning_bid numeric,
  duplicate_of uuid, price_basis_conflict boolean, raw_data jsonb
 );
@@ -102,6 +103,10 @@ AS $function$
                  FROM fault f)
   );
 $function$;
+INSERT INTO public.vehicles(id) VALUES
+ ('0d054715-e07a-46ff-89c9-9a4f8620f3b2'),
+ (md5('normal car')::uuid),
+ (md5('another car')::uuid);
 INSERT INTO auction_events VALUES
  ('c6d79cd2-b2d3-41e7-a840-d8e2b4c67b0d','0d054715-e07a-46ff-89c9-9a4f8620f3b2','bat',
   'https://bringatrailer.com/listing/1977-porsche-911s-targa-83','sold','2026-12-03 18:39:55Z',55000,55000,NULL,false,
