@@ -10,7 +10,7 @@
 -- Marketplaces stay out by construction: a host listed in platform_url_host (eBay, Craigslist, Facebook, the auction houses) can
 --   never be a dealer site (trigger + test). Nothing here reads a marketplace seller name or any eBay field: eBay's API licence
 --   (section 8.1(d)(2), 8.2(a), read 2027-01-02) needs eBay's written permission for seller records made from its data.
--- Undo: supabase/rollbacks/20270102020000_dealer_stock_from_own_sites_down.sql
+-- Undo: supabase/rollbacks/20270102021700_dealer_stock_from_own_sites_down.sql
 BEGIN;
 SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '5s';
@@ -151,7 +151,8 @@ ALTER TABLE public.dealer_inventory_seen
   ADD COLUMN IF NOT EXISTS price_changes integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS left_at timestamptz,
   ADD COLUMN IF NOT EXISTS left_basis text,
-  ADD COLUMN IF NOT EXISTS status_at timestamptz;
+  ADD COLUMN IF NOT EXISTS status_at timestamptz,
+  ADD COLUMN IF NOT EXISTS price_at timestamptz;
 CREATE INDEX IF NOT EXISTS dealer_inventory_seen_vehicle_idx ON public.dealer_inventory_seen (vehicle_id) WHERE vehicle_id IS NOT NULL;
 ALTER TABLE public.dealer_inventory_seen DROP CONSTRAINT IF EXISTS dealer_inventory_seen_last_seen_status_check;
 ALTER TABLE public.dealer_inventory_seen ADD CONSTRAINT dealer_inventory_seen_last_seen_status_check
@@ -163,6 +164,7 @@ COMMENT ON COLUMN public.dealer_inventory_seen.price_changes IS 'How many times 
 COMMENT ON COLUMN public.dealer_inventory_seen.left_at IS 'When the car was first known to have left the dealer''s stock. An upper bound: the day it was noticed. Null on a car already sold when first read, or not seen for 90 days before the read that missed it.';
 COMMENT ON COLUMN public.dealer_inventory_seen.left_basis IS 'stated = the page or listing says sold or ended; not_in_full_read = missing from a complete read of the dealer''s stock.';
 COMMENT ON COLUMN public.dealer_inventory_seen.status_at IS 'When last_seen_status was true: the sighting that said it, or the complete read that missed the car. Older evidence never changes the status. Null on rows from early 2026: last_seen_at stands in.';
+COMMENT ON COLUMN public.dealer_inventory_seen.price_at IS 'When last_price was read. A reading of the page without its price does not move it, and an older price never replaces a newer one.';
 
 -- The 1,389 rows already here were read between 2025-12-14 and 2026-02-17 and never again: nobody knows whether those cars are still
 -- for sale, so they stop counting as in stock until the dealer's site is read. Same key as new rows, so a car still there keeps its first day.
@@ -179,20 +181,20 @@ CREATE OR REPLACE FUNCTION public.dealer_stock_seen(p_organization_id uuid, p_ur
   p_price numeric DEFAULT NULL, p_vehicle_id uuid DEFAULT NULL, p_first_at timestamptz DEFAULT NULL, p_left_at timestamptz DEFAULT NULL)
 RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
   INSERT INTO dealer_inventory_seen AS d (dealer_id, listing_url, first_seen_at, last_seen_at, last_seen_status, seen_count, last_seen_source_url,
-                                          vehicle_id, first_price, last_price, left_at, left_basis, status_at)
+                                          vehicle_id, first_price, last_price, left_at, left_basis, status_at, price_at)
   SELECT p_organization_id, dealer_listing_key(p_url), least(p_seen_at, coalesce(p_first_at, p_seen_at)), p_seen_at, p_status, 1, p_url,
          p_vehicle_id, nullif(p_price, 0), nullif(p_price, 0),
          CASE WHEN p_status IN ('sold', 'gone') THEN p_left_at END,
-         CASE WHEN p_status IN ('sold', 'gone') THEN 'stated' END, p_seen_at
+         CASE WHEN p_status IN ('sold', 'gone') THEN 'stated' END, p_seen_at, CASE WHEN nullif(p_price, 0) IS NOT NULL THEN p_seen_at END
    WHERE p_organization_id IS NOT NULL AND dealer_listing_key(p_url) IS NOT NULL AND p_seen_at IS NOT NULL
   ON CONFLICT (dealer_id, listing_url) DO UPDATE SET
     first_seen_at = least(d.first_seen_at, EXCLUDED.first_seen_at),
     vehicle_id    = coalesce(EXCLUDED.vehicle_id, d.vehicle_id),
     first_price   = coalesce(d.first_price, EXCLUDED.first_price),
     seen_count    = d.seen_count + (EXCLUDED.last_seen_at > d.last_seen_at)::int,
-    price_changes = d.price_changes + (EXCLUDED.last_seen_at >= d.last_seen_at AND EXCLUDED.last_price IS DISTINCT FROM d.last_price
-                                       AND EXCLUDED.last_price IS NOT NULL AND d.last_price IS NOT NULL)::int,
-    last_price    = CASE WHEN EXCLUDED.last_seen_at >= d.last_seen_at THEN coalesce(EXCLUDED.last_price, d.last_price) ELSE coalesce(d.last_price, EXCLUDED.last_price) END,
+    price_changes = d.price_changes + coalesce(EXCLUDED.price_at >= d.price_at AND EXCLUDED.last_price <> d.last_price, false)::int,
+    last_price    = CASE WHEN d.price_at IS NULL OR EXCLUDED.price_at >= d.price_at THEN EXCLUDED.last_price ELSE d.last_price END,
+    price_at      = greatest(d.price_at, EXCLUDED.price_at),
     last_seen_status = CASE WHEN EXCLUDED.last_seen_at >= coalesce(d.status_at, d.last_seen_at) AND EXCLUDED.last_seen_status <> 'unknown' THEN EXCLUDED.last_seen_status ELSE d.last_seen_status END,
     left_at       = CASE WHEN EXCLUDED.last_seen_at < coalesce(d.status_at, d.last_seen_at) OR EXCLUDED.last_seen_status = 'unknown' THEN d.left_at
                          WHEN EXCLUDED.last_seen_status = 'in_stock' THEN NULL ELSE coalesce(d.left_at, EXCLUDED.left_at) END,
@@ -271,6 +273,28 @@ CREATE TRIGGER trg_vehicle_events_dealer_stock
   FOR EACH ROW WHEN (NEW.source_url IS NOT NULL AND NEW.event_type IN ('listing', 'dealer_listing')
     AND NEW.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
   EXECUTE FUNCTION public.vehicle_events_dealer_stock();
+
+-- A listing whose address is corrected, or that is withdrawn, no longer speaks for its old page: the stock row goes with it, unless another
+-- listing is from the same page. Rows that came only from a reading of the dealer's stock (no vehicle_id) are left alone.
+CREATE OR REPLACE FUNCTION public.vehicle_events_dealer_stock_retire() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE v_key text := dealer_listing_key(OLD.source_url); v_rest text := regexp_replace(dealer_listing_key(OLD.source_url), '^https://', '');
+BEGIN
+  IF TG_OP = 'UPDATE' AND dealer_listing_key(NEW.source_url) IS NOT DISTINCT FROM v_key THEN RETURN NULL; END IF;
+  DELETE FROM dealer_inventory_seen d USING dealer_sites s
+   WHERE s.host = dealer_site_host(OLD.source_url) AND d.dealer_id = s.organization_id AND d.listing_url = v_key AND d.vehicle_id IS NOT NULL
+     AND NOT EXISTS (SELECT 1 FROM vehicle_events e WHERE e.event_type IN ('listing', 'dealer_listing') AND e.source_url = ANY (
+           SELECT p || v_rest || t FROM unnest(ARRAY['https://www.', 'https://', 'http://www.', 'http://']) p, unnest(ARRAY['', '/']) t));
+  RETURN NULL;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'vehicle_events_dealer_stock_retire %: %', OLD.id, SQLERRM;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock_retire ON public.vehicle_events;
+CREATE TRIGGER trg_vehicle_events_dealer_stock_retire AFTER DELETE OR UPDATE OF source_url ON public.vehicle_events
+  FOR EACH ROW WHEN (OLD.source_url IS NOT NULL AND OLD.event_type IN ('listing', 'dealer_listing')
+    AND OLD.source_platform <> ALL (ARRAY['ebay','ebay_motors','ebay-motors','craigslist','facebook_marketplace','facebook-saved','ksl','classiccars','bat','mecum','barrettjackson','bonhams','cars_and_bids','pcarmarket','barnfinds','conceptcarz','purplewave','collecting_cars']))
+  EXECUTE FUNCTION public.vehicle_events_dealer_stock_retire();
 
 -- A reader that has read a dealer's whole stock says so, with every car page it saw. Cars it did not see have left.
 -- A read that found under half of what was in stock (ten cars or more, seen in the last 90 days) is taken as a broken read and closes
@@ -361,8 +385,8 @@ DO $reg$ BEGIN
       'Records listings already held from a dealer''s own site in that dealer''s stock, for each new row in dealer_sites (about 120 at the start, two hours), and gives a newly read dealer its row; otherwise finds nothing to do.',
       20000, 60, 0.34, interval '1 hour', 0.002,
       'Tested on a local copy of the 5,381 dealer-site rows on 2027-01-02. Each run reads at most five sites; the largest holds about 2,000 listings.',
-      'migration 20270102020000_dealer_stock_from_own_sites', true, 3,
-      'supabase/migrations/20270102020000_dealer_stock_from_own_sites.sql');
+      'migration 20270102021700_dealer_stock_from_own_sites', true, 3,
+      'supabase/migrations/20270102021700_dealer_stock_from_own_sites.sql');
   END IF;
 END $reg$;
 

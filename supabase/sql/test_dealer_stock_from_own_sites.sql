@@ -48,8 +48,8 @@ INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_url, sour
   SELECT id, 'Held Dealer', 'https://www.held-dealer.com/car/1', 'h1', 'listing', 'active', 20000 FROM public.vehicles
   UNION ALL SELECT id, 'ebay_motors', 'https://www.ebay.com/itm/1', 'e1', 'listing', 'active', 1 FROM public.vehicles;
 
-\ir ../migrations/20270102020000_dealer_stock_from_own_sites.sql
-\ir ../migrations/20270102020000_dealer_stock_from_own_sites.sql
+\ir ../migrations/20270102021700_dealer_stock_from_own_sites.sql
+\ir ../migrations/20270102021700_dealer_stock_from_own_sites.sql
 
 DO $t$
 DECLARE j jsonb; r record;
@@ -169,6 +169,22 @@ BEGIN
   INSERT INTO vehicles DEFAULT VALUES RETURNING id INTO w;
   UPDATE vehicle_events SET vehicle_id = w WHERE source_listing_id = 'zz1';
   ASSERT (SELECT vehicle_id = w AND last_seen_status = 'sold' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '1'), 'the stock row names the car that stays';
+  -- a price read before a priceless complete read still counts; one from before the price held does not
+  PERFORM dealer_stock_seen(o, u || 'pr', now() - interval '9 days', 'in_stock', 30000), dealer_stock_seen(o, u || 'pr', now(), 'in_stock');
+  PERFORM dealer_stock_seen(o, u || 'pr', now() - interval '4 days', 'in_stock', 28000), dealer_stock_seen(o, u || 'pr', now() - interval '20 days', 'in_stock', 31000);
+  SELECT * INTO r FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'pr';
+  ASSERT r.last_price = 28000 AND r.price_changes = 1 AND r.price_at = now() - interval '4 days', 'newest price read';
+  DELETE FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'pr';
+  -- an address corrected in place, or by replacing the row, takes its stock row along; a page another listing names stays
+  INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, metadata)
+  VALUES (v, 'Test Dealer ZZ', u || 'wrong', 'zzw1', 'listing', 'active', '{}'), (v, 'Test Dealer ZZ', u || 'shared', 'zzs1', 'listing', 'active', '{}'),
+         (v, 'Test Dealer ZZ', 'https://testdealer-zz.com/cars/shared/', 'zzs2', 'listing', 'active', '{}');
+  UPDATE vehicle_events SET source_url = u || 'right' WHERE source_listing_id = 'zzw1';
+  ASSERT (SELECT string_agg(listing_url, ',') FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url IN (k || 'wrong', k || 'right')) = k || 'right', 'one page, the right one';
+  DELETE FROM vehicle_events WHERE source_listing_id IN ('zzw1', 'zzs1');
+  ASSERT (SELECT string_agg(listing_url, ',') FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url IN (k || 'right', k || 'shared')) = k || 'shared', 'the page another listing names stays';
+  DELETE FROM vehicle_events WHERE source_listing_id = 'zzs2';
+  ASSERT NOT EXISTS (SELECT 1 FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'shared'), 'and goes with the last one';
   -- a page that does not say stays unstated until a complete read
   INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, metadata)
   VALUES (v, 'Test Dealer ZZ', u || 'un', 'zzun', 'listing', 'unknown', '{}');
@@ -181,7 +197,7 @@ BEGIN
 END $t$;
 ROLLBACK;
 
-\ir ../rollbacks/20270102020000_dealer_stock_from_own_sites_down.sql
+\ir ../rollbacks/20270102021700_dealer_stock_from_own_sites_down.sql
 DO $$ BEGIN
   ASSERT to_regclass('public.dealer_sites') IS NULL AND to_regclass('public.dealer_stock') IS NULL AND NOT EXISTS (SELECT 1 FROM cron.job)
      AND NOT EXISTS (SELECT 1 FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND proname LIKE '%dealer%')
