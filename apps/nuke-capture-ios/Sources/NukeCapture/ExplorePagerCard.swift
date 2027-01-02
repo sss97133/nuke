@@ -296,6 +296,8 @@ struct ExplorePagerCard: View {
         self.onChoice = onChoice; self.onWhy = onWhy; self.onCohort = onCohort
         _foil = State(initialValue: CardFoilReads.cached(item.vehicleId))
         _face = State(initialValue: CardFaceReads.cached(item.vehicleId))
+        _glass = State(initialValue: VehicleCardReads.cached(item.vehicleId))
+        _glassLate = State(initialValue: VehicleCardReads.cached(item.vehicleId) == nil)
     }
 
     private enum PageID: Hashable {
@@ -345,6 +347,23 @@ struct ExplorePagerCard: View {
     /// "rule" (the frame card_frames picks), a frame's key pinned for every car, or "classic" (the 4:3 card).
     @AppStorage(TradingCardChoice.key) private var pinnedFrame = TradingCardChoice.standard
     @State private var showFrames = false
+    /// The card the database built for this car (vehicle_card_layers), and what the phone made of it and the car's photo.
+    @State private var glass: GlassCardRows?
+    @State private var glassFace: GlassCardFace?
+    /// The printed card is up until a glass one is made: no rows are here for this car, its card cannot be made, or three seconds
+    /// have gone by. Most cars have none: the database gives one only to a car that earns it.
+    @State private var glassLate = false
+    /// The glass did not come up on this phone.
+    @State private var glassFailed = false
+    /// What the listing said when that card was read; something else means another card.
+    @State private var glassSaid: [String]?
+    /// By rule a card is glass. A frame picked by hand and the slab a car earned are printed.
+    private var isGlass: Bool {
+        guard item.vehicleId != nil, showcase == nil, !glassFailed, TradingCardChoice.byRule(pinnedFrame) else { return false }
+        return glassFace != nil || !glassLate
+    }
+    /// What a card prints of the listing and the feed hears of first.
+    private var said: [String] { [item.amount?.description ?? "", item.endsAt?.description ?? "", item.liveStatusUnavailable.description] }
     @Environment(\.openURL) private var openURL
     @AppStorage(ExploreSignalLog.uploadFlagKey) private var signalUpload = true
     @Environment(\.scenePhase) private var scenePhase
@@ -558,7 +577,89 @@ struct ExplorePagerCard: View {
             .frame(width: width)
     }
 
-    /// The printed trading card (the frame the rule picked, or the one pinned), or the 4:3 card when "classic" is pinned.
+    /// The glass card with the car's other photos, its place and its listing behind it, one swipe each; else the printed card.
+    private func wholeCard(_ frame: TradingCardFrame, width: CGFloat) -> some View {
+        ZStack {    // one view for both, so the reads below go on when one card takes the other's place
+            if isGlass {
+                framedPager.frame(width: width, height: width * ExploreCardSize.mm.height / ExploreCardSize.mm.width)
+            } else {
+                printedCard(frame, width: width)
+            }
+        }
+        .task(id: [item.vehicleId?.uuidString ?? "", pinnedFrame] + said) { await readGlass() }
+        .task(id: item.vehicleId) {
+            // A slow photo does not leave the card without a word; the glass takes its place when it is made.
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { glassLate = true }
+        }
+        .onDisappear {
+            // Off screen the photo is let go; the press keeps the last few.
+            guard glassFace != nil else { return }
+            glassFace = nil
+            glassLate = false
+        }
+    }
+
+    private func readGlass() async {
+        guard item.vehicleId != nil, TradingCardChoice.byRule(pinnedFrame) else { return }
+        // The card read last is there at once; what has changed since is asked for after it.
+        if glassFace == nil, let last = VehicleCardReads.cached(item.vehicleId) { await make(last) }
+        let price = glass?.facts.first { $0.datum == "price" }?.number
+        let moved = (glassSaid != nil && glassSaid != said) || (glass != nil && item.amount != nil && price != item.amount)
+        await askForGlass(maxAge: moved ? 0 : VehicleCardReads.fresh)
+        // When its clock runs out a lot's card says something else.
+        guard let left = item.endsAt?.timeIntervalSince(ServerClock.now()), left > 0, left < 3600 else { return }
+        try? await Task.sleep(for: .seconds(left + 5))
+        await askForGlass(maxAge: 0)
+    }
+
+    private func askForGlass(maxAge: TimeInterval) async {
+        guard !Task.isCancelled else { return }
+        let listing = said
+        let read = await VehicleCardReads.card(item.vehicleId, maxAge: maxAge)
+        guard !Task.isCancelled else { return }
+        if let read {
+            glassSaid = listing
+            await make(read)
+        } else if glassFace == nil {
+            glassLate = true
+        }
+    }
+
+    /// Makes the card of these rows. The one on screen stays until it is made, and when it cannot be.
+    private func make(_ rows: GlassCardRows) async {
+        guard glassFace == nil || rows.id != glass?.id else { return }
+        if glassFace == nil { glass = rows }    // the board takes the make's ink
+        let made = await VehicleCardReads.face(rows)
+        guard !Task.isCancelled else { return }
+        if let made {
+            glass = rows
+            glassFace = made
+        } else if glassFace == nil {
+            glassLate = true
+        }
+    }
+
+    private var glassPage: some View {
+        VehicleGlassCard(card: glass, face: glassFace, cover: item.image, onPlace: openPlace, onOpen: openProfile) { glassFailed = true }
+    }
+
+    /// The places of the glass card that have a page of their own; any other opens the rows behind it.
+    private func openPlace(_ layer: GlassCardRows.Layer) -> Bool {
+        switch layer.zone {
+        case "name"?, "make"?, "art"?: openProfile()
+        case "price"?:
+            guard let door = whyAction ?? bidAction else { return false }
+            door()
+        case "state"? where item.endsAt != nil: onDrill(ExploreCardDrill(kind: .clock, item: item))
+        case "source"?: onDrill(ExploreCardDrill(kind: .source, item: item))
+        case "location"?: onDrill(ExploreCardDrill(kind: .county, item: item))
+        default: return false
+        }
+        return true
+    }
+
+    /// The trading card by rule or in the frame pinned, or the 4:3 card when "classic" is pinned.
     @ViewBuilder private var cardFace: some View {
         if let frame = displayFrame {
             let width = cardWidth
@@ -568,7 +669,7 @@ struct ExplorePagerCard: View {
             // beneath the card.
             if actionsBeside {
                 HStack(alignment: .top, spacing: NukeSpace.md) {
-                    printedCard(frame, width: width)
+                    wholeCard(frame, width: width)
                     let height = width * ExploreCardSize.mm.height / ExploreCardSize.mm.width
                     // Centred on the card's height, the capsule reads as the card's own edge tools.
                     actionCapsule.frame(height: height)
@@ -579,7 +680,7 @@ struct ExplorePagerCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: NukeSpace.sm) {
-                    printedCard(frame, width: width)
+                    wholeCard(frame, width: width)
                     actionButtons(compact: false)
                         .frame(width: width)
                         .accessibilityIdentifier("explore-card-perimeter")
@@ -604,18 +705,25 @@ struct ExplorePagerCard: View {
     }
 
     /// The pages inside the frame's art window: the photos (each with its foil), the map, the clock and the listing.
-    /// The price, clock and source are printed on the frame, so only the counter and a photo's source sit here.
+    /// The price, clock and source are printed on the frame, so only the counter and a photo's source sit here. A glass card
+    /// is the first page itself, and nothing lies over it.
     private var framedPager: some View {
-        TabView(selection: $selected) {
+        let bare = isGlass && selected == .photo(0)
+        return TabView(selection: $selected) {
             ForEach(pageIDs, id: \.self) { id in
-                page(id).tag(id)
+                Group {
+                    if !isGlass { page(id) } else if id == .photo(0) { glassPage } else {
+                        page(id).clipShape(.rect(cornerRadius: cardWidth * 3.2 / 63, style: .continuous))
+                    }
+                }
+                .tag(id)
             }
         }
         .tabViewStyle(.page(indexDisplayMode: .never))
-        .background(Color(.secondarySystemFill))
+        .background(isGlass ? Color.clear : Color(.secondarySystemFill))
         .accessibilityIdentifier("explore-card-pager")
         .overlay(alignment: .topLeading) {
-            if case .photo(let i) = selected, let source = currentArt?.source(at: i) {
+            if !bare, case .photo(let i) = selected, let source = currentArt?.source(at: i) {
                 Text(source)
                     .font(.caption2)
                     .foregroundStyle(.white)
@@ -627,7 +735,7 @@ struct ExplorePagerCard: View {
             }
         }
         .overlay(alignment: .bottomLeading) {
-            if case .photo(let i) = selected,
+            if !bare, case .photo(let i) = selected,
                let text = ExplorePhotos.counter(index: i, total: photoURLs.count, reelKnown: reel != nil) {
                 Text(text)
                     .font(.caption2.monospacedDigit())
@@ -642,19 +750,21 @@ struct ExplorePagerCard: View {
         // clear (full-bleed frames print over the art's top and bottom). The actions left the art on 2026-12-04 for the
         // perimeter beside or beneath the card (cardFace). A short art window lays the marks along its bottom edge.
         .overlay {
-            ViewThatFits(in: .vertical) {
-                pageBar(onPhoto: true, vertical: true)
-                .gesture(railSwipe)
-                // Clear of a full-bleed frame's border, which is printed over the art's outer edge.
-                .padding(.trailing, 18)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
-                VStack(alignment: .trailing, spacing: 2) {
-                    Spacer(minLength: 0)
-                    pageBar(onPhoto: true).frame(width: 80)
+            if !bare {
+                ViewThatFits(in: .vertical) {
+                    pageBar(onPhoto: true, vertical: true)
+                    .gesture(railSwipe)
+                    // Clear of a full-bleed frame's border, which is printed over the art's outer edge.
+                    .padding(.trailing, 18)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Spacer(minLength: 0)
+                        pageBar(onPhoto: true).frame(width: 80)
+                    }
+                    .gesture(railSwipe)
+                    .padding(.trailing, 6).padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }
-                .gesture(railSwipe)
-                .padding(.trailing, 6).padding(.bottom, 6)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
             }
         }
     }
@@ -796,7 +906,7 @@ struct ExplorePagerCard: View {
         let urls = photoURLs
         let url = i < urls.count ? urls[i] : item.image
         return BrowseCardPhoto(url: CardArtGate.photoURL(url))
-            .cardFoil(foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
+            .cardFoil(isGlass ? nil : foil, live: item.kind == .live ? CardFoilLive.strength(endsAt: item.endsAt) : nil, sheet: i)
             .contentShape(Rectangle())
             .onTapGesture { openProfile() }
             .accessibilityLabel(Text(reel == nil ? "Photo" : "Photo \(i + 1) of \(urls.count)"))

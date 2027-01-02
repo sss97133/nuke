@@ -1,0 +1,1301 @@
+{
+ "card": {
+  "v": 1,
+  "id": "test",
+  "vehicle_id": "00000000-0000-4000-8000-000000000001",
+  "frame": "glass",
+  "size": [
+   63,
+   88
+  ],
+  "opening": "window",
+  "ink": "#204060",
+  "photo": [
+   3.4,
+   12.6,
+   56.2,
+   33.5
+  ],
+  "shades": [
+   [
+    56,
+    74,
+    "#081018",
+    0.8
+   ]
+  ],
+  "foil": {
+   "set": "test",
+   "name": "Test",
+   "parallel": "base",
+   "ridge": "cells",
+   "pattern": 2,
+   "turn": 110,
+   "mm": 0.42,
+   "cell": 2.1,
+   "x": 0.3,
+   "y": 0.7,
+   "colour": 0.6,
+   "ink": 0.5,
+   "gold": 0.2,
+   "strength": 0.5
+  },
+  "axes": [
+   {
+    "axis": "price",
+    "zone": "price",
+    "ink": "#FFFFFF",
+    "points": 3,
+    "case": "top",
+    "rule": "Price against every sold car."
+   },
+   {
+    "axis": "rarity",
+    "zone": "rarity",
+    "ink": "#FFFFFF",
+    "rule": "How many were built."
+   }
+  ],
+  "facts": [
+   {
+    "datum": "year",
+    "zone": "name",
+    "printed": false,
+    "words": "1964",
+    "label": "Year",
+    "source": "vehicles.year",
+    "basis": "the listing"
+   },
+   {
+    "datum": "make",
+    "zone": "make",
+    "printed": true,
+    "words": "Example",
+    "label": "Make",
+    "source": "vehicles.make"
+   },
+   {
+    "datum": "model",
+    "zone": "name",
+    "printed": true,
+    "words": "Vantage AV",
+    "label": "Model",
+    "source": "vehicles.model"
+   },
+   {
+    "datum": "price",
+    "zone": "price",
+    "axis": "price",
+    "printed": true,
+    "words": "$41,250",
+    "label": "Bid",
+    "source": "board",
+    "as_of": "2031-03-04T12:00:00+00:00",
+    "url": "https://example.com/lot"
+   },
+   {
+    "datum": "photos",
+    "zone": "art",
+    "printed": true,
+    "words": "12 photos",
+    "label": "Photos",
+    "source": "vehicle_images"
+   },
+   {
+    "datum": "case",
+    "zone": "rule",
+    "printed": false,
+    "words": "Foil case",
+    "label": "Case",
+    "source": "card_cohort"
+   },
+   {
+    "datum": "county",
+    "printed": false,
+    "words": "Placer County",
+    "label": "Where"
+   }
+  ],
+  "finishes": {
+   "board": {
+    "surface": "sheet",
+    "fill": "ground",
+    "ridge": "era",
+    "form": "flat",
+    "clear": 0,
+    "milk": 0,
+    "process": "foil sheet",
+    "rule": "The board."
+   },
+   "photo_print": {
+    "surface": "print",
+    "fill": "photo",
+    "ridge": "none",
+    "form": "flat",
+    "clear": 0,
+    "milk": 0,
+    "process": "ink",
+    "rule": "The photo."
+   },
+   "frame": {
+    "surface": "chrome",
+    "fill": "straight",
+    "fill_deg": 90,
+    "ridge": "none",
+    "form": "pillow",
+    "form_mm": 0.35,
+    "form_rise": 0.18,
+    "clear": 0,
+    "milk": 0,
+    "edge_mm": 0.12,
+    "edge_surface": "ink",
+    "seam_mm": 0,
+    "process": "foil",
+    "rule": "The frame."
+   },
+   "tray": {
+    "surface": "glass",
+    "fill": "straight",
+    "fill_deg": 30,
+    "ridge": "zebra",
+    "ridge_deg": 45,
+    "ridge_mm": 0.42,
+    "ridge_share": 0.5,
+    "ridge_bend": 0.1,
+    "form": "flat",
+    "clear": 0.7,
+    "milk": 0.15,
+    "relief_mm": 0.02,
+    "process": "varnish",
+    "rule": "A plate."
+   },
+   "seal": {
+    "surface": "chrome",
+    "fill": "round",
+    "ridge": "arcs",
+    "ridge_mm": 0.3,
+    "form": "dome",
+    "form_mm": 2.2,
+    "form_rise": 0.4,
+    "clear": 0,
+    "milk": 0,
+    "process": "foil",
+    "rule": "A seal."
+   },
+   "name": {
+    "surface": "white",
+    "fill": "flat",
+    "ridge": "none",
+    "form": "pillow",
+    "form_mm": 0.2,
+    "form_rise": 0.12,
+    "clear": 0,
+    "milk": 0,
+    "edge_mm": 0.1,
+    "edge_surface": "ink",
+    "process": "foil",
+    "rule": "The name."
+   },
+   "print": {
+    "surface": "print",
+    "fill": "flat",
+    "ridge": "none",
+    "form": "flat",
+    "clear": 0,
+    "milk": 0,
+    "process": "ink",
+    "rule": "Small print."
+   },
+   "edged": {
+    "surface": "print",
+    "fill": "flat",
+    "ridge": "none",
+    "form": "flat",
+    "clear": 0,
+    "milk": 0,
+    "edge_mm": 0.15,
+    "process": "ink",
+    "rule": "Figures."
+   }
+  },
+  "types": {
+   "model": {
+    "lettering": "name",
+    "cap": 2.6,
+    "min": 0.72,
+    "slant": 0.16
+   },
+   "trim": {
+    "lettering": "label",
+    "cap": 1.4,
+    "min": 0.72,
+    "track": 0.05,
+    "upper": true
+   },
+   "price": {
+    "lettering": "figure",
+    "cap": 2.4,
+    "min": 0.7
+   },
+   "words": {
+    "lettering": "text",
+    "cap": 1.2,
+    "min": 0.75
+   }
+  },
+  "layers": [
+   {
+    "key": "board",
+    "finish": "board",
+    "box": [
+     0,
+     0,
+     63,
+     88
+    ],
+    "level": 0,
+    "from": "every card",
+    "why": "Because.",
+    "d": "M0 0H63V88H0Z"
+   },
+   {
+    "key": "frame",
+    "finish": "frame",
+    "box": [
+     2,
+     2,
+     59,
+     84
+    ],
+    "level": 1,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "make",
+    "d": "M2 2H61V86H2ZM4 4V84H59V4Z",
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ],
+     [
+      0.4,
+      "#8A8F98"
+     ],
+     [
+      1,
+      "#30343A"
+     ]
+    ],
+    "edge": "#101010"
+   },
+   {
+    "key": "car",
+    "finish": "photo_print",
+    "box": [
+     3.4,
+     9.4,
+     56.2,
+     38.6
+    ],
+    "level": 2,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "art",
+    "datum": "photo",
+    "file": "https://example.com/car.jpg"
+   },
+   {
+    "key": "tray",
+    "finish": "tray",
+    "box": [
+     4,
+     50,
+     40,
+     6
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "name",
+    "at": [
+     1,
+     0.5
+    ],
+    "d": "M4 50H44L42 56H4Z",
+    "fill": [
+     [
+      0,
+      "#204060"
+     ],
+     [
+      1,
+      "#6080A0"
+     ]
+    ]
+   },
+   {
+    "key": "make_mark",
+    "finish": "frame",
+    "box": [
+     6,
+     51,
+     26,
+     3
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "make",
+    "datum": "make",
+    "line": "name",
+    "mark": "M0 0H180V100H0ZM40 20V80H140V20Z",
+    "aspect": 1.8,
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ],
+     [
+      1,
+      "#777777"
+     ]
+    ]
+   },
+   {
+    "key": "model",
+    "finish": "name",
+    "box": [
+     6,
+     51.2,
+     26,
+     2.6
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "name",
+    "datum": "model",
+    "line": "name",
+    "gap": 1,
+    "type": "model",
+    "say": "Vantage AV",
+    "fill": [
+     [
+      0,
+      "#F4F4F4"
+     ]
+    ],
+    "edge": "#000000"
+   },
+   {
+    "key": "trim",
+    "finish": "name",
+    "box": [
+     6,
+     51.2,
+     26,
+     2.6
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "name",
+    "datum": "trim",
+    "line": "name",
+    "gap": 1,
+    "type": "trim",
+    "say": "Shooting Brake",
+    "fill": [
+     [
+      0,
+      "#F4F4F4"
+     ]
+    ]
+   },
+   {
+    "key": "seal",
+    "finish": "seal",
+    "box": [
+     48,
+     58,
+     9,
+     9
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "rule",
+    "datum": "tier",
+    "d": "M52.5 58C55 58 57 60 57 62.5C57 65 55 67 52.5 67C50 67 48 65 48 62.5C48 60 50 58 52.5 58Z",
+    "fill": [
+     [
+      0,
+      "#FFE9A8"
+     ],
+     [
+      1,
+      "#8A6A20"
+     ]
+    ]
+   },
+   {
+    "key": "point",
+    "finish": "seal",
+    "box": [
+     6,
+     60,
+     2,
+     2
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "price",
+    "axis": "price",
+    "unit": true,
+    "d": "M-1 0L0 -1L1 0L0 1Z",
+    "times": 3,
+    "step": 2.4,
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ],
+     [
+      1,
+      "#444444"
+     ]
+    ]
+   },
+   {
+    "key": "sign",
+    "finish": "seal",
+    "box": [
+     14,
+     60,
+     21,
+     2.4
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "price",
+    "axis": "price",
+    "line": "price",
+    "unit": true,
+    "d": "M-1 0L0 -1L1 0L0 1Z",
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ],
+     [
+      1,
+      "#444444"
+     ]
+    ]
+   },
+   {
+    "key": "price_label",
+    "finish": "print",
+    "box": [
+     14,
+     60,
+     21,
+     2.4
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "price",
+    "axis": "price",
+    "datum": "price",
+    "line": "price",
+    "gap": 0.8,
+    "type": "words",
+    "say": "Bid",
+    "fill": [
+     [
+      0,
+      "#C8C8C8"
+     ]
+    ]
+   },
+   {
+    "key": "price",
+    "finish": "edged",
+    "box": [
+     14,
+     60,
+     21,
+     2.4
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "price",
+    "axis": "price",
+    "datum": "price",
+    "line": "price",
+    "gap": 0.6,
+    "type": "price",
+    "say": "$41,250",
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ]
+    ],
+    "edge": "#111111"
+   },
+   {
+    "key": "price_note",
+    "finish": "print",
+    "box": [
+     14,
+     60,
+     21,
+     2.4
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "price",
+    "axis": "price",
+    "datum": "price_note",
+    "line": "price",
+    "gap": 0.5,
+    "join": "·",
+    "type": "words",
+    "say": "6 days left",
+    "fill": [
+     [
+      0,
+      "#C8C8C8"
+     ]
+    ]
+   },
+   {
+    "key": "price_more",
+    "finish": "print",
+    "box": [
+     14,
+     60,
+     21,
+     2.4
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "price",
+    "axis": "price",
+    "datum": "price_more",
+    "line": "price",
+    "gap": 0.5,
+    "join": "·",
+    "type": "words",
+    "say": "from a seller who never says why it is sold",
+    "fill": [
+     [
+      0,
+      "#C8C8C8"
+     ]
+    ]
+   },
+   {
+    "key": "ends",
+    "finish": "print",
+    "box": [
+     40,
+     6,
+     18,
+     1.2
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "state",
+    "datum": "clock",
+    "align": "right",
+    "type": "words",
+    "moment": "2031-03-05T12:00:00.5+00:00",
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ]
+    ]
+   },
+   {
+    "key": "house",
+    "finish": "name",
+    "box": [
+     20,
+     80,
+     22,
+     3
+    ],
+    "level": 3,
+    "from": "every card",
+    "why": "Because.",
+    "zone": "source",
+    "datum": "venue",
+    "align": "middle",
+    "mark": "M0 0H1200V100H0Z",
+    "aspect": 12,
+    "fill": [
+     [
+      0,
+      "#FFFFFF"
+     ]
+    ]
+   }
+  ]
+ },
+ "regions": [
+  {
+   "key": "board 0",
+   "level": 0,
+   "kind": "sheet",
+   "box": [
+    0.0,
+    0.0,
+    63.0,
+    88.0
+   ],
+   "area": 5544.0,
+   "fill": "scenery",
+   "fillAt": [],
+   "ink": [
+    [
+     0,
+     "#80BFFF"
+    ]
+   ],
+   "ridge": "cells",
+   "ridgeAt": [
+    2.0,
+    0.42,
+    2.1,
+    20.0,
+    0.3,
+    0.7
+   ],
+   "form": "flat",
+   "formAt": [],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": 0.011137,
+   "bevel": [
+    0.5,
+    0.0,
+    0.6,
+    0.5
+   ]
+  },
+  {
+   "key": "frame edge 0",
+   "level": 1,
+   "kind": "ink",
+   "box": [
+    1.88,
+    1.88,
+    61.12,
+    86.12
+   ],
+   "area": 622.707,
+   "fill": "flat",
+   "fillAt": [],
+   "ink": [
+    [
+     0,
+     "#101010"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.12,
+    0.05
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "frame 0",
+   "level": 1,
+   "kind": "chrome",
+   "box": [
+    2.0,
+    2.0,
+    61.0,
+    86.0
+   ],
+   "area": 556.0,
+   "fill": "linear",
+   "fillAt": [
+    31.5,
+    44.0,
+    0.0,
+    0.0119
+   ],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ],
+    [
+     0.4,
+     "#8A8F98"
+    ],
+    [
+     1,
+     "#30343A"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.35,
+    0.18
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": 0,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "car",
+   "level": 2,
+   "kind": "print",
+   "box": null,
+   "area": null,
+   "fill": "picture",
+   "fillAt": [],
+   "ink": [],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "flat",
+   "formAt": [],
+   "clear": 0,
+   "milk": 0,
+   "seam": 0,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "tray 0",
+   "level": 3,
+   "kind": "glass",
+   "box": [
+    5.0,
+    50.5,
+    45.0,
+    56.5
+   ],
+   "area": 234.0,
+   "fill": "linear",
+   "fillAt": [
+    25.0,
+    53.5,
+    0.023,
+    0.0133
+   ],
+   "ink": [
+    [
+     0,
+     "#204060"
+    ],
+    [
+     1,
+     "#6080A0"
+    ]
+   ],
+   "ridge": "zebra",
+   "ridgeAt": [
+    45.0,
+    0.42,
+    0.5,
+    0.1
+   ],
+   "form": "flat",
+   "formAt": [],
+   "clear": 0.7,
+   "milk": 0.15,
+   "seam": null,
+   "height": 0.02,
+   "bevel": []
+  },
+  {
+   "key": "make_mark 0",
+   "level": 3,
+   "kind": "chrome",
+   "box": [
+    6.0,
+    52.159,
+    9.314,
+    54.0
+   ],
+   "area": 4.067,
+   "fill": "linear",
+   "fillAt": [
+    7.657,
+    53.0795,
+    0.0,
+    0.5432
+   ],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ],
+    [
+     1,
+     "#777777"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.35,
+    0.18
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": 0,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "model edge 0",
+   "level": 3,
+   "kind": "ink",
+   "box": [
+    10.108,
+    51.927,
+    20.133,
+    54.532
+   ],
+   "area": 13.302,
+   "fill": "flat",
+   "fillAt": [],
+   "ink": [
+    [
+     0,
+     "#000000"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.1,
+    0.05
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "model 0",
+   "level": 3,
+   "kind": "white",
+   "box": [
+    10.207,
+    52.027,
+    20.033,
+    54.433
+   ],
+   "area": 7.49,
+   "fill": "flat",
+   "fillAt": [],
+   "ink": [
+    [
+     0,
+     "#F4F4F4"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.2,
+    0.12
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "trim 0",
+   "level": 3,
+   "kind": "white",
+   "box": [
+    20.399,
+    52.785,
+    31.921,
+    53.848
+   ],
+   "area": 5.515,
+   "fill": "flat",
+   "fillAt": [],
+   "ink": [
+    [
+     0,
+     "#F4F4F4"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.2,
+    0.12
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "seal 0",
+   "level": 3,
+   "kind": "chrome",
+   "box": [
+    48.0,
+    58.0,
+    57.0,
+    67.0
+   ],
+   "area": 63.341,
+   "fill": "radial",
+   "fillAt": [
+    52.5,
+    62.5,
+    0.2222
+   ],
+   "ink": [
+    [
+     0,
+     "#FFE9A8"
+    ],
+    [
+     1,
+     "#8A6A20"
+    ]
+   ],
+   "ridge": "arcs",
+   "ridgeAt": [
+    52.5,
+    62.5,
+    0.3
+   ],
+   "form": "dome",
+   "formAt": [
+    52.5,
+    62.5,
+    2.2,
+    0.4
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "point 0",
+   "level": 3,
+   "kind": "chrome",
+   "box": [
+    6.0,
+    60.0,
+    8.0,
+    62.0
+   ],
+   "area": 2.0,
+   "fill": "radial",
+   "fillAt": [
+    7.0,
+    61.0,
+    1.0
+   ],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ],
+    [
+     1,
+     "#444444"
+    ]
+   ],
+   "ridge": "arcs",
+   "ridgeAt": [
+    7.0,
+    61.0,
+    0.3
+   ],
+   "form": "dome",
+   "formAt": [
+    7.0,
+    61.0,
+    2.2,
+    0.4
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "point 1",
+   "level": 3,
+   "kind": "chrome",
+   "box": [
+    8.4,
+    60.0,
+    10.4,
+    62.0
+   ],
+   "area": 2.0,
+   "fill": "radial",
+   "fillAt": [
+    9.4,
+    61.0,
+    1.0
+   ],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ],
+    [
+     1,
+     "#444444"
+    ]
+   ],
+   "ridge": "arcs",
+   "ridgeAt": [
+    9.4,
+    61.0,
+    0.3
+   ],
+   "form": "dome",
+   "formAt": [
+    9.4,
+    61.0,
+    2.2,
+    0.4
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "point 2",
+   "level": 3,
+   "kind": "chrome",
+   "box": [
+    10.8,
+    60.0,
+    12.8,
+    62.0
+   ],
+   "area": 2.0,
+   "fill": "radial",
+   "fillAt": [
+    11.8,
+    61.0,
+    1.0
+   ],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ],
+    [
+     1,
+     "#444444"
+    ]
+   ],
+   "ridge": "arcs",
+   "ridgeAt": [
+    11.8,
+    61.0,
+    0.3
+   ],
+   "form": "dome",
+   "formAt": [
+    11.8,
+    61.0,
+    2.2,
+    0.4
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "sign 0",
+   "level": 3,
+   "kind": "chrome",
+   "box": [
+    13.781,
+    60.433,
+    15.967,
+    62.619
+   ],
+   "area": 2.389,
+   "fill": "radial",
+   "fillAt": [
+    14.874,
+    61.526,
+    0.9149
+   ],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ],
+    [
+     1,
+     "#444444"
+    ]
+   ],
+   "ridge": "arcs",
+   "ridgeAt": [
+    14.874,
+    61.526,
+    0.3
+   ],
+   "form": "dome",
+   "formAt": [
+    14.874,
+    61.526,
+    2.2,
+    0.4
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  },
+  {
+   "key": "house 0",
+   "level": 3,
+   "kind": "white",
+   "box": [
+    20.0,
+    80.583,
+    42.0,
+    82.417
+   ],
+   "area": 40.348,
+   "fill": "flat",
+   "fillAt": [],
+   "ink": [
+    [
+     0,
+     "#FFFFFF"
+    ]
+   ],
+   "ridge": "none",
+   "ridgeAt": [],
+   "form": "pillow",
+   "formAt": [
+    0.2,
+    0.12
+   ],
+   "clear": 0,
+   "milk": 0,
+   "seam": null,
+   "height": null,
+   "bevel": []
+  }
+ ],
+ "letters": [
+  {
+   "piece": "price_label",
+   "box": [
+    16.429,
+    61.359,
+    18.013,
+    62.414
+   ],
+   "ink": "#C8C8C8",
+   "edge": null,
+   "edgeWidth": 0
+  },
+  {
+   "piece": "price",
+   "box": [
+    18.622,
+    60.13,
+    28.346,
+    62.877
+   ],
+   "ink": "#FFFFFF",
+   "edge": "#111111",
+   "edgeWidth": 0.15
+  },
+  {
+   "piece": "price_note",
+   "box": [
+    28.879,
+    61.924,
+    29.033,
+    62.104
+   ],
+   "ink": "#C8C8C8",
+   "edge": null,
+   "edgeWidth": 0
+  },
+  {
+   "piece": "price_note",
+   "box": [
+    29.533,
+    61.359,
+    34.974,
+    62.736
+   ],
+   "ink": "#C8C8C8",
+   "edge": null,
+   "edgeWidth": 0
+  },
+  {
+   "piece": "ends",
+   "box": [
+    53.965,
+    6.0,
+    57.917,
+    7.223
+   ],
+   "ink": "#FFFFFF",
+   "edge": null,
+   "edgeWidth": 0
+  }
+ ],
+ "left": [
+  "price_more"
+ ]
+}

@@ -75,6 +75,22 @@ What Skylar has said, with dates:
   day).
 - 2026-12-30, his decision as recorded in `docs/design/NATIVE_FIRST.md`, rule 3: "Follow Apple. Solid rows for
   content; glass only on buttons and bars."
+- 2026-12-31, on what decides a card: "the visuals are dicatated by the postgrest" (about 9:15 AM AST); "the zones
+  everything you build today is supposed to be dicated by data algorithms and postgres combinations otherwise how else the
+  rarity or nature of the vehicle in questions supposed to be defined", and the cards are "the visual amalgamation of all the
+  data underneath so its like the icing on top of the cake" (9:54 AM); "its nto one document deciding the cars card its
+  postgres" (12:43 PM).
+- 2026-12-31, 9:51 AM AST, on the car itself: "the embossing should follow the lines of the cars and their details which is why
+  images must actually by analysed and postgrest before used in a card design". What a photo shows lands in the tables, folds,
+  edges and keys that exist, never in a system of its own.
+- 2026-12-31, about 10:35 AM AST: the year, make and model need a better display, and an organization is shown by its own mark:
+  "bring a trailer should be represented in its accurate assets not plain text. this is supposed to be part of design rules".
+- 2026-12-31, 12:43 PM AST, on the artwork: "every vehicle starts at the drawing room at the company of its origin. the eras have
+  design and dna for every vehicle. every vehicle should have its complete provenance attached to it to pull from creativel to
+  represent it", studied model by model the way the reference cards were taken apart (12:46 PM), films and racing included, with
+  "our system of provenance" as "the long term home so data can land continuously" (about 1:10 PM).
+- 2026-12-31, 1:33 PM AST, on the glass cards of twelve live cars: "these cards we have are good enough to push to production they
+  are beautiful enough", and at 1:36 PM: "we have to keep developing them but like this i want to have on my phone".
 - 2026-12-30, on what comes next for the printed card: "we need to basically have super detailed anatomy design
   documentation first, and its backend documentation as to what triggers each state". The order he gave: "first
   full discection and labeling of cards", then a generative structure built from the source data. His reference
@@ -212,6 +228,12 @@ wrote "its pretty much developing in the right directiom" and asked whether the 
 layer would need for that is in [`fabrication.md`](design/card-anatomy/reference/fabrication.md), section 6. He had not seen
 the card on a phone then.
 
+Since his 1:33 PM words above a car's card in the Cars tab, one card across, is its own glass card. The reader
+`vehicle_card_layers` joins the car's rows to the rule rows and returns every layer of the card with its place, finish, words, the
+rows it came from and the rule that put it there; the phone draws those rows and a tap on a part opens them. The grid, a frame
+picked in the "Card frame" menu and the slab a car earned stay printed, and so does a car whose card cannot be read or drawn. That
+the glass card takes the printed card's place there is the agent's reading of "like this i want to have on my phone".
+
 Not yet decided:
 - **Size proportions.** `NukeVehicleCard` now has six sizes (feed, board, tile, row and two for search) rather
   than one size everywhere. Open question: is the feed face a portrait trading card (the 2026-11-30 design-book
@@ -262,7 +284,9 @@ Not yet decided:
   interaction lands there and is judged on his phone through TestFlight (main is carried to the Xcode Cloud ref
   `fable5/ignition-ios`; see the app's README). HTML prototypes and design books are not the design surface. What a
   card shows is still SQL (readers and rule rows such as `card_frame_zones`): a change of content is a database
-  change, a change of look is a SwiftUI change. The web (`nuke_frontend`) is the second renderer: it reads the same
+  change, a change of look is a SwiftUI change. On the glass card the look is rows too, by his 2026-12-31 words in section 2:
+  which zones, finishes, foil, inks and lettering a car gets is a database change, and a new kind of finish is a SwiftUI
+  change. The web (`nuke_frontend`) is the second renderer: it reads the same
   readers in the same words and copies the iOS layout; it does not start its own designs. Web-only pages are the
   exception: signed-out public pages (/check, /auctions, vehicle pages for search engines) and sitemaps.
 

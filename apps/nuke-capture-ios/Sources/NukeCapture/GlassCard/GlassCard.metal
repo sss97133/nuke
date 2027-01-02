@@ -33,12 +33,13 @@ struct GlassCardFrame {
 
 namespace glasscard {
 constexpr sampler smooth_(filter::linear, mip_filter::linear, address::clamp_to_edge);
-#define CTX constant GlassCardFrame& F, constant float4* reg, constant float4* runs, texture2d<float> pic, texture2d<float> under, texture2d<float> shade, texture2d<float> rain,
-#define C F, reg, runs, pic, under, shade, rain,
+#define CTX constant GlassCardFrame& F, constant float4* reg, constant float4* runs, texture2d<float> pic, texture2d<float> plain, texture2d<float> under, texture2d<float> shade, texture2d<float> rain,
+#define C F, reg, runs, pic, plain, under, shade, rain,
 #define UV(p) (((p) - F.win.xy) / F.win.zw)
 #define REG(r, i) reg[(i) * 7 + (r)]
 #define RUN(i, t) runs[(i) * 64 + int(clamp(t, 0., 1.) * 63. + .5)].xyz
 #define PIC(p) pic.sample(smooth_, (p) / float2(63., 88.)).xyz
+#define PLAIN(p) plain.sample(smooth_, (p) / float2(63., 88.)).xyz
 #define UNDER(p) under.sample(smooth_, UV(p)).xyz
 #define SHADE(p, l) shade.sample(smooth_, UV(p), level(max((l) + F.lod, 0.)))
 #define DEPTH F.depth
@@ -84,10 +85,35 @@ float countStroke(float2 p, float4 a, Stroke s) {
     float2 d = p - a.xy; float rr = length(d) + .001, th = atan2(d.y, d.x) / 6.2831853 + .5, u = th - s.t0, v = rr - s.r0; u -= floor(u + .5); u = u * 6.2831853 * rr + s.skew * v;
     return (v + s.tilt * u + s.bow * u * u * .55) / (a.z * sqrt(1. + s.tilt * s.tilt));
 }
+// The era's own ornament (card_foil_sets.pattern, 5 to 12) as cut lines. Every cell runs its own way; the count is worked out with the
+// cell held still, so that a line never bends across a seam. a: the pattern, pitch, cell size, turn. b: where the pattern starts.
+float odd(float i) { return i - 2. * floor(i * .5); }
+struct Cell { float2 o; float turn; float round; float seam; };             // middle, way of the lines, 1: rings round the middle, distance to the seam
+Cell cellAt(float2 p, float4 a, float4 b) {
+    float k = a.x, S = a.z, r = a.w * .01745329, c = cos(r), s = sin(r); float2 q = p - b.xy, w = float2(q.x * c + q.y * s, -q.x * s + q.y * c); Cell o; o.o = float2(0., 0.); o.turn = 0.; o.round = 0.; o.seam = 9.;
+    if (k < 5.5) {                                                           // brass: engine turning, discs that overlap like coins
+        o.round = 1.; for (int j = 1; j >= -1; j--) for (int i = 1; i >= -1; i--) { float2 g = floor(w / float2(S, S * .62)) + float2(float(i), float(j)), m = (g + float2(.5 + .5 * odd(g.y), .5)) * float2(S, S * .62); float d = length(w - m); if (d < S * .62) { o.o = m; o.seam = S * .62 - d; } }
+    } else if (k < 6.5) {                                                    // deco: rays from one point, every other one ruled across
+        float t = atan2(w.y, w.x) / 6.2831853 * a.z, i = floor(t), f = t - i; o.turn = (i + .5) / a.z * 6.2831853; o.round = odd(i) < .5 ? 1. : 0.; o.seam = min(f, 1. - f) / a.z * 6.2831853 * length(w);
+    } else if (k < 7.5) {                                                    // atomic: eight-point stars over plain ruling
+        float2 g = floor(w / S); o.turn = .5; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { float2 n = g + float2(float(i), float(j)); float2 m = (n + .25 + .5 * float2(h21(n + 5.5), h21(n + 9.1))) * S, d = w - m; float R = S * (.30 + .22 * h21(n + 7.7)), l = length(d), t = atan2(d.y, d.x) + h21(n) * 3.14, e = R * (.16 + .84 * pow(abs(cos(t * 4.)), 9.)) - l; if (e > 0.) { o.o = m; o.round = 1.; o.seam = e; } else o.seam = min(o.seam, -e * .5); }
+    } else if (k < 9.5) {                                                    // stripe: bands, every other one ruled the other way
+        float t = w.y / S, i = floor(t), f = t - i; o.turn = odd(i) < .5 ? .7854 : -.7854; o.seam = min(f, 1. - f) * S;
+    } else if (k < 10.5) {                                                   // prism: triangles, each with its own way
+        float2 t = float2(w.x / S + w.y / (S * 1.7320508), w.y * 2. / (S * 1.7320508)), g = floor(t), f = t - g; float up = f.x + f.y > 1. ? 1. : 0.; float2 id = g * 2. + up; o.turn = floor(h21(id + 21.) * 6.) * .5235988 + .2618; o.seam = min(min(f.x, f.y), min(abs(1. - f.x - f.y), min(1. - f.x, 1. - f.y))) * S * .866;
+        if (up < .5) o.seam = min(min(f.x, f.y), 1. - f.x - f.y) * S * .866; else o.seam = min(min(1. - f.x, 1. - f.y), f.x + f.y - 1.) * S * .866;
+    } else if (k < 11.5) {                                                   // x-fractor: squares crossed corner to corner, each side ruled along its edge
+        float2 g = floor(w / S), l = w / S - g - .5; bool wide = abs(l.x) > abs(l.y); o.o = (g + .5) * S; o.turn = wide ? 1.5707963 : 0.; o.seam = min(abs(abs(l.x) - abs(l.y)) * .707, .5 - max(abs(l.x), abs(l.y))) * S;
+    } else {                                                                 // speckle: small round flecks over plain ruling
+        float2 g = floor(w / S), m = (g + .5 + .34 * (float2(h21(g + 61.), h21(g + 67.)) - .5)) * S; float d = length(w - m), R = h21(g + 71.) > .52 ? 0. : S * (.17 + .15 * h21(g + 62.)); if (d < R) { o.o = m; o.round = 1.; o.seam = R - d; } else { o.turn = .35; o.seam = R > 0. ? d - R : 9.; }
+    }
+    return o;
+}
+float countCell(float2 p, float4 a, float4 b, Cell o) { float r = a.w * .01745329, c = cos(r), s = sin(r); float2 q = p - b.xy, w = float2(q.x * c + q.y * s, -q.x * s + q.y * c) - o.o; return (o.round > .5 ? length(w) : -w.x * sin(o.turn) + w.y * cos(o.turn)) / a.y; }
 // -------------------------------------------------------------------------------------- one region's numbers, seven rows of four
 // 0 kind fill ridge form | 1 fill | 2 3 ridge (3.z height, 3.w seam) | 4 form | 5 depth clear milk reach | 6 bevel width, bevel height
-// kind: 0 sheet, 1 glass, 2 ink in the glass, 3 line, 4 chrome, 5 white. fill: 0 picture 1 straight 2 round 3 flat.
-// ridge: 0 none 1 lines 2 arcs 3 zebra 4 ball 5 along 6 strokes. form: 0 flat 1 ball 2 facet 3 pillow 4 dome.
+// kind: 0 sheet, 1 glass, 2 ink in the glass, 3 line, 4 chrome, 5 white, 6 print. fill: 0 picture 1 straight 2 round 3 flat 4 the picture without the car.
+// ridge: 0 none 1 lines 2 arcs 3 zebra 4 ball 5 along 6 strokes 7 cells. form: 0 flat 1 ball 2 facet 3 pillow 4 dome.
 //
 // The lines that cross one pixel: the way across them, lines in a pixel's width, where in its line the pixel's centre lies, how
 // steep the lines are at their steepest, and the roughness left by lines too fine to draw.
@@ -107,9 +133,11 @@ Cut ridgesAt(float2 p, float4 r0, float4 a, float4 b, float3 edge, float mmPerPx
     else if (kind < 3.5) { n0 = countZebra(w, a); nx = countZebra(ex, a); ny = countZebra(ey, a); }
     else if (kind < 4.5) { n0 = countBall(w, a, b); nx = countBall(ex, a, b); ny = countBall(ey, a, b); }
     else if (kind < 5.5) { n0 = edge.x / a.x; nx = n0 + edge.y * e / a.x; ny = n0 + edge.z * e / a.x; }
+    else if (kind > 6.5) { Cell s = cellAt(w, a, b); n0 = countCell(w, a, b, s); nx = countCell(ex, a, b, s); ny = countCell(ey, a, b, s); skip = smoothstep(.02, .09, s.seam); }
     else { Stroke s = strokeAt(w, a); n0 = countStroke(w, a, s); nx = countStroke(ex, a, s); ny = countStroke(ey, a, s); skip = (1. - s.blank) * smoothstep(.03, .11, s.edge); }
     float2 g = float2(nx - n0, ny - n0) / e; float many = max(length(g), 1e-5), top = 3.14159265 / .58 * many * b.z * skip * smoothstep(b.w, b.w + .08, edge.x);
     k.way = g / many; k.per = many * mmPerPx; k.at = n0 - floor(n0); float keep = 1. - smoothstep(.28, .60, k.per);
+    if (along > .5 && a.y > 0.) top *= 1. - smoothstep(a.y * .35, a.y, edge.x);
     k.steep = top * (1. + spark * (vn(p / .10) * 2. - 1.)) * keep; k.lost = top * top * .30 * (1. - keep); return k;
 }
 // The slope of the piece itself, without ridges. A ball is left out: the light works it out for itself.
@@ -158,7 +186,7 @@ float3 below(CTX float2 p, Rays r) {
     float3 c = UNDER(p); float2 away = -r.l.xy / r.l.z; float4 s = SHADE(p - (away + float2(.10, .16)) * DEPTH, 2.2 + DEPTH * .36), k = SHADE(p - (away + float2(.13, .21)) * DEPTH * 1.6, 1.4 + DEPTH * .30);
     float3 stain = s.w > .001 ? s.xyz / s.w : float3(1., 1., 1.); return c * mix(float3(1., 1., 1.), stain * .55 + .06, s.w * .85) + c * k.xyz * k.w * .5;
 }
-float3 fillAt(CTX int id, float2 p) { float4 a = REG(0, id), b = REG(1, id); if (a.y < .5) return PIC(p); return RUN(id, a.y < 1.5 ? .5 + dot(p - b.xy, b.zw) : length(p - b.xy) * b.z); }
+float3 fillAt(CTX int id, float2 p) { float4 a = REG(0, id), b = REG(1, id); if (a.y < .5) return PIC(p); if (a.y > 3.5) return PLAIN(p); return RUN(id, a.y < 1.5 ? .5 + dot(p - b.xy, b.zw) : length(p - b.xy) * b.z); }
 // Where a ball's bent sight lands, eased inside the frame so that the card's cut edge never shows through the ball.
 float2 landAt(float2 p) { float2 q = (p - float2(31.5, 44.)) / float2(28.5, 41.), k = q * q; return float2(31.5, 44.) + float2(28.5, 41.) * q / sqrt(sqrt(1. + k * k)); }
 // A glass ball standing off the picture: in at the front, out at the back and on to what lies under it. o: its middle and radius,
@@ -179,12 +207,16 @@ float3 ballAt(CTX float2 p, float4 o, Cut k, float2 s, float4 r5, float3 T, floa
 // One region of this level at p. f: the slope of the piece itself, k: the lines cut into it.
 float3 regionAt(CTX int id, float2 p, float2 f, Cut k, Rays r) {
     float4 r0 = REG(0, id), r4 = REG(4, id), r5 = REG(5, id); float3 T = fillAt(C id, p); float2 s = f, lean = -r.e.xy / r.e.z; float kind = r0.x;
-    if (kind < .5) return T * filmOver(C f, k, 1., r, .85) + polishOver(C f, k, r, .5) * .30;
+    if (kind < .5) {                                                       // the board. r6: how strong its foil is, -, how much of its rainbow it keeps, how far it takes the ink
+        float4 r6 = REG(6, id); float3 c = filmOver(C f, k, 1., r, .85); float g = dot(c, float3(.2126, .7152, .0722)); c = mix(float3(g, g, g), c, r6.z) * mix(float3(1., 1., 1.), RUN(id, .5), r6.w);
+        return mix(T * .96, T * c + polishOver(C f, k, r, .5) * .30, clamp(r6.x * 1.4, 0., 1.));
+    }
     for (int i = 0; i < 4; i++) s += cutAt(k, float(i) * .25 - .375) * .25;
     if (r0.w > .5 && r0.w < 1.5) return ballAt(C p, r4, k, s, r5, T, kind, r);
     float3 top = polishOver(C f, k, r, 1.);
+    if (kind > 5.5) return T * (.94 + .55 * clamp(-dot(s, r.l.xy), -.8, .8)) + polishOver(C f, k, r, .5) * (.05 + .60 * smoothstep(.03, .22, length(s)));     // print: a picture over white; the lamp shows on its edges and lines, not as a haze over it
     if (kind > 4.5) return T * (.80 + .25 * clamp(-dot(s, r.l.xy), -1., 1.)) * .92 + top * .6;
-    if (kind > 3.5) { float3 n = normalize(float3(-s, 1.)), w = WORLD(2. * dot(n, r.e) * n - r.e); return T * (room(w.xy, .02) * .62 + room(w.xy * .8 + .1, .30) * .8 + .12) + top * .5; }
+    if (kind > 3.5) { float3 n = normalize(float3(-s, 1.)), w = WORLD(2. * dot(n, r.e) * n - r.e); return T * (room(w.xy, .02) * .62 + room(w.xy * .8 + .1, .30) * .8 + .12 + r5.y * .95) + top * .5; }
     if (kind > 2.5) return T * .25 + top * .5;
     if (kind > 1.5) return T * .55 + top * 1.1;
     float2 b = s * r5.x * .34 + lean * r5.x; float3 u = float3(below(C p + b * .90, r).x, below(C p + b, r).y, below(C p + b * 1.10, r).z);
@@ -249,7 +281,7 @@ fragment float4 glassCardCast(float4 at [[position]], constant GlassCardFrame& F
 // ------------------------------------------------------------------------------------------- for every tilt: one level of glass
 fragment float4 glassCardLight(float4 at [[position]], constant GlassCardFrame& F [[buffer(0)]], constant float4* reg [[buffer(1)]], constant float4* runs [[buffer(2)]],
                                texture2d<float> pic [[texture(0)]], texture2d<float> under [[texture(1)]], texture2d<float> shade [[texture(2)]], texture2d<float> rain [[texture(3)]],
-                               texture2d<float> slope [[texture(4)]], texture2d<float> owner [[texture(5)]], texture2d<float> cut [[texture(6)]]) {
+                               texture2d<float> slope [[texture(4)]], texture2d<float> owner [[texture(5)]], texture2d<float> cut [[texture(6)]], texture2d<float> plain [[texture(7)]]) {
     uint2 ip = uint2(at.xy); float2 p = F.win.xy + at.xy / F.px; float3 P = float3(p - float2(31.5, 44.), 0.); Rays r; r.e = normalize(F.eye.xyz - P); r.l = normalize(F.lamp.xyz - P); r.f = normalize(F.far.xyz - P);
     float4 b = owner.read(ip); float2 f = slope.read(ip).xy; Cut lines = readCut(cut.read(ip), b.x / 64.); int nb = int(b.z * 255. + .5), id = int(b.w * 255. + .5);
     if (F.level == 0) return float4(regionAt(C 1, p, f, lines, r), 1. - F.cut);
@@ -275,6 +307,7 @@ fragment float4 glassCardShow(float4 at [[position]], constant GlassCardFrame& F
 #undef REG
 #undef RUN
 #undef PIC
+#undef PLAIN
 #undef UNDER
 #undef SHADE
 #undef DEPTH

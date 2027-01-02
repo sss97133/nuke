@@ -18,12 +18,16 @@ struct GlassCardView: View {
     /// The part of the card in view, card mm. nil: all of it.
     var window: CGRect? = nil
     var systemGlass = true
+    /// Called when the glass is worked out and on screen.
+    var onReady: () -> Void = {}
+    /// Called when there is no glass to show: no Metal, or no memory for it.
+    var onFailed: () -> Void = {}
 
     /// The lean a card in the hand rests at.
     nonisolated static let rest = SIMD2<Float>(-1.6, 8.2)
 
     /// What was worked out last, so a card is there at once when its page comes back. The oldest go first past 300 MB (a whole
-    /// card takes about 110), and the system clears it when memory runs short.
+    /// card's maps take about 85), and the system clears it when memory runs short.
     private static let recent: NSCache<NSString, GlassCardScene> = {
         let kept = NSCache<NSString, GlassCardScene>()
         kept.totalCostLimit = 300 << 20
@@ -43,12 +47,12 @@ struct GlassCardView: View {
                     let u = g.size.width / ready.window.width
                     GlassCardSurface(scene: ready.scene)
                     // A piece alone has nothing under it for Apple's glass to bend, and in thin parts that glass then shows creases.
-                    if systemGlass, !solid, pieces == nil { GlassCardPlates(face: face, window: ready.window, u: u) }
+                    if systemGlass, !solid, pieces == nil, !face.panes.isEmpty { GlassCardPlates(face: face, window: ready.window, u: u) }
                     GlassCardLetters(letters: face.letters.filter { t in pieces.map { $0.contains(t.piece) } ?? true }, window: ready.window, u: u)
                 }
             }
             .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
-            .task(id: Size(width: g.size.width, scale: displayScale, window: view)) {
+            .task(id: Size(face: face.key, width: g.size.width, scale: displayScale, window: view)) {
                 let card = face, only = pieces, part = view, scale = g.size.width / view.width * displayScale
                 guard scale > 0 else { return }
                 let same = "\(card.key) \(only?.sorted() ?? []) \(part) \(scale)" as NSString
@@ -57,8 +61,10 @@ struct GlassCardView: View {
                     scene = await Task.detached(priority: .userInitiated) { GlassCardScene(face: card, pieces: only, window: part, scale: scale) }.value
                     if let scene { Self.recent.setObject(scene, forKey: same, cost: scene.weight) }
                 }
-                guard !Task.isCancelled, let scene else { return }
+                guard !Task.isCancelled else { return }
+                guard let scene else { return onFailed() }
                 ready = Ready(scene: scene, window: part)
+                onReady()
             }
             .onDisappear { ready = nil }    // off screen it stays only as long as `recent` has room for it
         }
@@ -73,7 +79,7 @@ struct GlassCardView: View {
         return piece.name
     }
 
-    private struct Size: Equatable { let width: CGFloat, scale: CGFloat, window: CGRect }
+    private struct Size: Equatable { let face: String, width: CGFloat, scale: CGFloat, window: CGRect }
     private struct Ready { let scene: GlassCardScene, window: CGRect }
 }
 

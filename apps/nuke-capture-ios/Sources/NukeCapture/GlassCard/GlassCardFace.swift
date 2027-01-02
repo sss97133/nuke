@@ -1,9 +1,10 @@
 // GlassCardFace.swift — one card face as drawings and numbers.
 //
-// A face is a JSON file (glass-card-<key>.json) and the picture of its smooth inks (glass-card-<key>-ground.png), written out from
-// our drawings of the card's pieces: every glass part in painter's order with its outline, its colour run, the way its lines are
-// cut and its form; the solid lettering that is laid on last; and the pieces of the card those parts make up, with the zone
-// numbers of docs/design/card-anatomy. Lengths are card millimetres on a 63 x 88 card.
+// Every glass part in painter's order with its outline, its colour run, the way its lines are cut and its form, and the solid
+// lettering that is laid on last. A car's face is made from its rows and its photo (GlassCardMaker, GlassCardGround). The first
+// face, with zone words and no car, is a file: glass-card-<key>.json and the picture of its smooth inks, written out from our
+// drawings of the card's pieces, with the pieces it is made of and the zone numbers of docs/design/card-anatomy. Lengths are card
+// millimetres on a 63 x 88 card.
 
 import SwiftUI
 
@@ -22,9 +23,9 @@ struct GlassCardFace: Sendable {
 
     /// One drawn part with one colour run, one form and one way its lines run.
     struct Region: Sendable {
-        enum Kind: String, Decodable, CaseIterable, Sendable { case sheet, glass, ink, line, chrome, white }
-        enum Fill: String, Decodable, CaseIterable, Sendable { case picture, linear, radial, flat }
-        enum Ridge: String, Decodable, CaseIterable, Sendable { case smooth, lines, arcs, zebra, ball, along, strokes }
+        enum Kind: String, Decodable, CaseIterable, Sendable { case sheet, glass, ink, line, chrome, white, print }
+        enum Fill: String, Decodable, CaseIterable, Sendable { case picture, linear, radial, flat, scenery }
+        enum Ridge: String, Decodable, CaseIterable, Sendable { case smooth, lines, arcs, zebra, ball, along, strokes, cells }
         enum Form: String, Decodable, CaseIterable, Sendable { case flat, sphere, facet, pillow, dome }
 
         let piece: String
@@ -40,7 +41,12 @@ struct GlassCardFace: Sendable {
         let clear: Float
         /// The lines stop this far from the outline.
         let seam: Float?
+        /// On the sheet: how strong its foil is, nothing, how much of its rainbow it keeps, how far it takes the ink.
         let bevel: [Float]
+        /// How high the lines stand, mm. nil: 0.0135, the pressed texture of a real card.
+        var height: Float?
+        /// How much of the part's own colour lies on top of what comes through it.
+        var milk: Float = 0
     }
 
     /// Where a pane of Apple's own glass lies over a smooth plate.
@@ -70,6 +76,8 @@ struct GlassCardFace: Sendable {
     let panes: [Pane]
     let letters: [Letter]
     let pieces: [Piece]
+    /// The pictures of a car's own card. nil: the picture of the smooth inks that is in the app with the face.
+    var ground: GlassCardGround?
 
     /// The part of the card to show for one piece alone: its box, with room for the shade it throws.
     func window(of piece: Piece) -> CGRect {
@@ -77,6 +85,13 @@ struct GlassCardFace: Sendable {
         if let sheet = own.first, sheet.level == 0 { return piece.frame }
         let room = 0.5 + 0.7 * CGFloat(own.map { GlassCardScene.stand[$0.level] }.max() ?? 0)
         return piece.frame.insetBy(dx: -room, dy: -room)
+    }
+
+    /// The film's colours alone, from the file of the first face: every card has the same film.
+    static func rain() -> [Float] {
+        struct Film: Decodable { let rain: [Float] }
+        guard let url = Bundle.main.url(forResource: "glass-card-dark-metal", withExtension: "json"), let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode(Film.self, from: data))?.rain ?? []
     }
 
     /// The bundled face, read once. Reading takes a few hundredths of a second, so it runs off the main thread.
@@ -138,7 +153,7 @@ extension GlassCardFace {
             Region(piece: r.piece, key: r.key, level: r.level, kind: r.kind, outline: SVGPathData.path(r.d),
                    fill: r.fill, fillAt: r.fillAt ?? [], runAt: r.runAt ?? [], runInk: (r.runInk ?? []).map(Self.linear),
                    ridge: r.ridge ?? .smooth, ridgeAt: r.ridgeAt ?? [], form: r.form ?? .flat, formAt: r.formAt ?? [],
-                   clear: r.clear ?? 0, seam: r.seam, bevel: r.bevel ?? [])
+                   clear: r.clear ?? 0, seam: r.seam, bevel: r.bevel ?? (r.level == 0 ? [1, 0, 1, 0] : []))
         }
         panes = f.panes.map { Pane(piece: $0.piece, outline: SVGPathData.path($0.d)) }
         letters = f.letters.map { t in
@@ -157,7 +172,7 @@ extension GlassCardFace {
         let v = UInt32(hex.dropFirst(), radix: 16) ?? 0
         return SIMD3(Double(v >> 16 & 255), Double(v >> 8 & 255), Double(v & 255)) / 255
     }
-    private static func color(_ hex: String) -> Color {
+    static func color(_ hex: String) -> Color {
         let c = parts(hex)
         return Color(.sRGB, red: c.x, green: c.y, blue: c.z)
     }
@@ -177,13 +192,13 @@ extension GlassCardFace.Region {
         func four(_ a: ArraySlice<Float>) -> SIMD4<Float> { var v = SIMD4<Float>(); for (i, x) in a.prefix(4).enumerated() { v[i] = x }; return v }
         let deep: [Float] = [0, 1.6, 1.5, 0.9]
         var ridge = four(ridgeAt.dropFirst(4))
-        ridge.z = 0.0135
+        ridge.z = height ?? 0.0135
         ridge.w = seam ?? (level == 0 ? -1 : 0.06)
         // How far from its outline the part still feels it: the edge pass draws no farther than this.
         let edges: [Float] = [form == .pillow ? formAt[0] : 0, self.ridge == .along ? 2.6 : 0, seam ?? 0, bevel.first ?? 0, 0.2]
         let reach: Float = (edges.max() ?? 0) + 0.1
         return [SIMD4(kind.code, fill.code, self.ridge.code, form.code), four(fillAt[...]), four(ridgeAt[...]), ridge, four(formAt[...]),
-                SIMD4(deep[level], clear, 0, reach), four(bevel[...])]
+                SIMD4(deep[level], clear, milk, reach), four(bevel[...])]
     }
 
     /// The colour run in 64 even steps, linear light.

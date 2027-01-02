@@ -416,6 +416,8 @@ private struct BrowseFeed: View {
     @State private var browseFloor = ExploreBrowseFloor.current
     @State private var browseAnchors = ExploreBrowseAnchors()
     @State private var visibleRead: Task<Void, Never>?
+    /// The next cards being made ready; a card further on in the feed starts it anew.
+    @State private var ahead: Task<Void, Never>?
     @State private var browseJump: ExploreBrowseJump?
     private var browseMax: Int { ExploreBrowseDensity.maxColumns(width: viewport.width, floor: browseFloor) }
     private var browseColumns: Int { ExploreBrowseDensity.columns(stored: browseStored, width: viewport.width, floor: browseFloor) }
@@ -1064,7 +1066,13 @@ private struct BrowseFeed: View {
             }
         }
         // Card faces and foils for the next 20 cars (cached or in-flight ids are skipped).
-        CardFaceReads.prefetch(all[(idx + 1)..<min(idx + 21, all.count)].compactMap(\.vehicleId))
+        let next = all[(idx + 1)..<min(idx + 21, all.count)].compactMap(\.vehicleId)
+        CardFaceReads.prefetch(next)
+        // The glass cards of the next 12, and the photos of the next two cut out before they scroll in.
+        guard browseColumns == 1, TradingCardChoice.byRule() else { return }
+        VehicleCardReads.prefetch(Array(next.prefix(12)))
+        ahead?.cancel()
+        ahead = Task(priority: .utility) { for vehicle in next.prefix(2) { await VehicleCardReads.prepare(vehicle) } }
     }
 
     /// One optional, bounded read per load. Actions and scrolling only reuse
@@ -1199,6 +1207,7 @@ private struct BrowseFeed: View {
         feed = ExplorePreferences.apply(page.cards, prefs)
         // The first page's faces and foils, asked for before its cards mount (later pages: prefetch(after:)).
         CardFaceReads.prefetch(feed.prefix(20).compactMap(\.vehicleId))
+        if browseColumns == 1, TradingCardChoice.byRule() { VehicleCardReads.prefetch(feed.prefix(12).compactMap(\.vehicleId)) }
         let hadRows = !liveRows.isEmpty || !askAll.isEmpty || !shown.isEmpty
         caughtUp = feed.isEmpty && !hasMore && hadRows && !shown.isEmpty && !liveFailed && !askFailed
         loaded = true
