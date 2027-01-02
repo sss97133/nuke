@@ -124,7 +124,7 @@ Deno.test("two years, two cars' documents and a page with no name are refused", 
 Deno.test("every flow site: its own pages are identities, its list pages are not, and its pace is kept", () => {
   for (const [platform, d] of Object.entries(DEALERS)) {
     if (!("layout" in d) || d.layout !== "flow") continue;
-    assertEquals([dealerParserVersion(platform as never), dealerOwnLinks(platform as never)], ["dealer_flow_v1", true], platform);
+    assertEquals([dealerParserVersion(platform as never), dealerOwnLinks(platform as never)], ["dealer_flow_v2", true], platform);
     assertEquals(dealerListing(`https://${d.host}/`), null);
     if ("current" in d) assertEquals(dealerListing(d.current as string), null, platform);
     assertEquals("current" in d || !!(d.flow as { live?: RegExp }).live, true, `${platform} has no way to tell a car for sale`);

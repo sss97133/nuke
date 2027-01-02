@@ -8,7 +8,7 @@
  */
 import { parse } from "https://esm.sh/parse5@7.3.0";
 
-export const FLOW_PARSER = "dealer_flow_v1";
+export const FLOW_PARSER = "dealer_flow_v2";
 
 export interface FlowSite {
   /** The listing path; group `id` (1 unless named) is the stock id. */
