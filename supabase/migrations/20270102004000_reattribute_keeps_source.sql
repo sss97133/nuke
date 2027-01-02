@@ -5,7 +5,10 @@
 -- 1. unique_observation is unique on (source_id, source_identifier, kind, content_hash) and counts superseded rows. The copy took
 --    the same four values, so a reading that has an identifier could not be moved at all (23505). The copy's hash now names the
 --    row it replaces, as follow_listing_claims does (20261223100000). Rows without an identifier keep their hash, as before.
--- 2. The copy lost vehicle_images.source_url and is_external, and vehicle_observations.raw_source_ref and extraction_metadata.
+-- 2. The copy lost what says where the row came from and how far to trust it: vehicle_images.source_url and is_external;
+--    vehicle_observations.raw_source_ref, extraction_metadata, confidence_score, confidence_factors and observed_at_confidence.
+--    retained_native_listing_source asks for a score of 0.6 or more, so a moved McCormick's reading would not have counted.
+-- 3. The copy forgot that a reading's analysis is deferred (analysis_deferred) and that a photo's is skipped (ai_processing_status).
 -- Nothing else in the body changes, and this file moves no row. First use: 20270102004500.
 -- Undo: the body in 20261018180827_unfile_image_with_source_lineage.sql.
 -- ALLOW_RAW_TESTIMONY_WRITE: this is the sanctioned supersession writer itself.
@@ -15,7 +18,7 @@ SET LOCAL lock_timeout = '3s';
 DO $guard$
 DECLARE v_print text := md5(pg_get_functiondef('public.reattribute_observation(text,uuid,uuid,text,uuid)'::regprocedure));
 BEGIN
-  IF v_print NOT IN ('80d2446a40d56654a522958dc397e909', '0ce896a3ca42cf4784b2fdc775ab5ba2') THEN -- gitleaks:allow (public function-definition fingerprints)
+  IF v_print NOT IN ('80d2446a40d56654a522958dc397e909', '9547c241736cd1a64b8249c370169a7e') THEN -- gitleaks:allow (public function-definition fingerprints)
     RAISE EXCEPTION 'reattribute_observation drifted; review before replacement (md5 %)', v_print;
   END IF;
 END
@@ -160,25 +163,28 @@ BEGIN
       vehicle_id, user_id, image_url, image_type, image_category, category, position, caption, is_primary, created_at, updated_at,
       file_name, source, exif_data, file_hash, file_size, taken_at, latitude, longitude, location_name, apple_ml_labels,
       photographer_attribution, documented_by_device, documented_by_user_id, storage_path, thumbnail_url, medium_url, large_url,
-      merged_from_vehicle_id, is_superseded, superseded_by, vision_gate_status, source_url, is_external)
+      merged_from_vehicle_id, is_superseded, superseded_by, vision_gate_status, source_url, is_external, ai_processing_status)
     SELECT p_target_vehicle_id, user_id, image_url, image_type, image_category, category, position, caption, is_primary, created_at, NOW(),
       file_name, source, exif_data, file_hash, file_size, taken_at, latitude, longitude, location_name, apple_ml_labels,
       photographer_attribution, documented_by_device, documented_by_user_id, storage_path, thumbnail_url, medium_url, large_url,
-      v_old_vehicle_id, false, NULL, 'pending', source_url, is_external
+      v_old_vehicle_id, false, NULL, 'pending', source_url, is_external,
+      CASE WHEN ai_processing_status = 'skipped' THEN 'skipped' ELSE 'pending' END
     FROM vehicle_images WHERE id = p_observation_id RETURNING id INTO v_new_observation_id;
     UPDATE vehicle_images SET is_superseded = true, superseded_at = NOW(), superseded_by = v_new_observation_id WHERE id = p_observation_id;
   ELSE
     INSERT INTO vehicle_observations (
       vehicle_id, kind, source_id, source_identifier, source_url, content_text, content_hash, structured_data, confidence,
       observed_at, ingested_at, observer_id, observer_raw, submitted_by_user_id, agent_tier, agent_model, extraction_method,
-      rank, merged_from_vehicle_id, is_superseded, superseded_by, raw_source_ref, extraction_metadata)
+      rank, merged_from_vehicle_id, is_superseded, superseded_by, raw_source_ref, extraction_metadata,
+      confidence_score, confidence_factors, observed_at_confidence, analysis_deferred)
     SELECT p_target_vehicle_id, kind, source_id, source_identifier, source_url, content_text,
       -- unique_observation holds (source, identifier, kind, hash): the copy's hash names the row it replaces.
       CASE WHEN source_identifier IS NULL THEN content_hash
            ELSE encode(sha256(convert_to(content_hash || ':reattributed_v1:' || id::text, 'UTF8')), 'hex') END,
       structured_data, confidence,
       observed_at, NOW(), observer_id, observer_raw, submitted_by_user_id, agent_tier, agent_model, extraction_method,
-      rank, v_old_vehicle_id, false, NULL, raw_source_ref, extraction_metadata
+      rank, v_old_vehicle_id, false, NULL, raw_source_ref, extraction_metadata,
+      confidence_score, confidence_factors, observed_at_confidence, analysis_deferred
     FROM vehicle_observations WHERE id = p_observation_id RETURNING id INTO v_new_observation_id;
     UPDATE vehicle_observations SET is_superseded = true, superseded_at = NOW(), superseded_by = v_new_observation_id WHERE id = p_observation_id;
   END IF;

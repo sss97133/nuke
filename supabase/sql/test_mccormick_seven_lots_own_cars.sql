@@ -14,12 +14,13 @@ CREATE TABLE public.vehicle_images (id uuid PRIMARY KEY DEFAULT gen_random_uuid(
   latitude numeric, longitude numeric, location_name text, apple_ml_labels jsonb, photographer_attribution text,
   documented_by_device text, documented_by_user_id uuid, storage_path text, thumbnail_url text, medium_url text,
   large_url text, merged_from_vehicle_id uuid REFERENCES public.vehicles, is_superseded boolean DEFAULT false, superseded_by uuid,
-  superseded_at timestamptz, vision_gate_status text, source_url text, is_external boolean DEFAULT false);
+  superseded_at timestamptz, vision_gate_status text, source_url text, is_external boolean DEFAULT false, ai_processing_status text DEFAULT 'pending');
 CREATE TABLE public.vehicle_observations (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id uuid REFERENCES public.vehicles, kind text, source_id uuid, source_identifier text,
   source_url text, content_text text, content_hash text, structured_data jsonb, confidence numeric, observed_at timestamptz,
   ingested_at timestamptz, observer_id uuid, observer_raw jsonb, submitted_by_user_id uuid, agent_tier text, agent_model text,
   extraction_method text, rank int, merged_from_vehicle_id uuid REFERENCES public.vehicles, is_superseded boolean DEFAULT false, superseded_by uuid,
-  superseded_at timestamptz, raw_source_ref text, extraction_metadata jsonb);
+  superseded_at timestamptz, raw_source_ref text, extraction_metadata jsonb,
+  confidence_score numeric(3,2), confidence_factors jsonb, observed_at_confidence numeric(3,2) DEFAULT 1, analysis_deferred boolean NOT NULL DEFAULT false);
 CREATE UNIQUE INDEX unique_observation ON public.vehicle_observations (source_id, source_identifier, kind, content_hash);
 -- An audit row names an image or an observation by observation_type, as the live table does, so no one key fits.
 -- guardrail-allow(center-key-fk): reattribution_audit.old_observation_id: names an image or an observation, by observation_type
@@ -58,17 +59,18 @@ INSERT INTO lots VALUES (15572, 'CROSLEY'), (15562, 'NASH'), (15565, 'MERCEDES B
   (15563, 'CHRYSLER'), (15112, 'CHEVROLET');
 INSERT INTO public.vehicle_events (vehicle_id, source_platform, source_listing_id, source_url)
   SELECT 'e37cce1f-fc9b-47c1-81c4-62eec9413bce', 'mccormicks', 'mccormicks-82:' || n, 'https://www.classic-carauction.com/auction-cars?auctionid=' || n FROM lots;
-INSERT INTO public.vehicle_observations (vehicle_id, kind, source_id, source_identifier, source_url, content_text, content_hash, structured_data, raw_source_ref, extraction_metadata)
+INSERT INTO public.vehicle_observations (vehicle_id, kind, source_id, source_identifier, source_url, content_text, content_hash, structured_data, raw_source_ref, extraction_metadata,
+  confidence_score, confidence_factors, observed_at_confidence, analysis_deferred)
   SELECT 'e37cce1f-fc9b-47c1-81c4-62eec9413bce', 'listing', '00000000-0000-4000-8000-00000000000a', 'auctionid:' || n || ':x',
          'https://www.classic-carauction.com/auction-cars?auctionid=' || n, n || repeat(' the words of the house', 5), md5(n::text),
          jsonb_build_object('year', 1951, 'make', make, 'model', 'MODEL', 'vin', CASE n WHEN 15546 THEN NULL ELSE 'V' || n END),
-         'listing_page_snapshots:' || n, jsonb_build_object('snapshot_id', n) FROM lots;
+         'listing_page_snapshots:' || n, jsonb_build_object('snapshot_id', n), 0.65, '{"has_source_url": 0.05}', 0.9, true FROM lots;
 INSERT INTO public.vehicle_observations (vehicle_id, kind, source_identifier, source_url, content_text, content_hash)
   VALUES ('5e93559d-f461-4ab1-a970-4cc4d95c1069', 'listing', 'auctionid:15355:x', 'https://www.classic-carauction.com/auction-cars?auctionid=15355',
           15546 || repeat(' the words of the house', 5), 'older');
-INSERT INTO public.vehicle_images (vehicle_id, image_url, source, source_url, is_external, position)
+INSERT INTO public.vehicle_images (vehicle_id, image_url, source, source_url, is_external, ai_processing_status, position)
   SELECT 'e37cce1f-fc9b-47c1-81c4-62eec9413bce', 'https://example.invalid/' || n || '/' || i, 'mccormicks',
-         'https://www.classic-carauction.com/auction-cars?auctionid=' || n, true, i FROM lots, generate_series(1, 5) i;
+         'https://www.classic-carauction.com/auction-cars?auctionid=' || n, true, 'skipped', i FROM lots, generate_series(1, 5) i;
 INSERT INTO public.vehicle_images (vehicle_id, image_url, source, source_url, is_external, position)
   SELECT 'b8ddfefa-db36-497d-9810-efe138a68190', 'https://example.invalid/15572/' || i, 'mccormicks',
          'https://www.classic-carauction.com/auction-cars?auctionid=15294', true, i FROM generate_series(1, 5) i;
@@ -102,10 +104,13 @@ SELECT pg_temp.ok('photo files the car already shows are not written twice',
 SELECT pg_temp.ok('each lot, its reading, its photos and its queue row are on one car',
   (SELECT count(*) = 7 AND bool_and(q.vehicle_id = e.vehicle_id
             AND (SELECT count(*) FROM public.vehicle_observations o WHERE o.vehicle_id = v.id AND o.source_url = e.source_url AND NOT o.is_superseded
-                  AND o.raw_source_ref IS NOT NULL AND o.extraction_metadata ? 'snapshot_id') = 1
+                  AND o.raw_source_ref IS NOT NULL AND o.extraction_metadata ? 'snapshot_id' AND o.confidence_score = 0.65
+                  AND o.confidence_factors ? 'has_source_url' AND o.observed_at_confidence = 0.9 AND o.analysis_deferred) = 1
             AND (SELECT count(*) FROM public.vehicle_images i WHERE i.vehicle_id = v.id AND i.is_external AND NOT i.is_superseded) = 5)
      FROM public.vehicle_events e JOIN public.vehicles v ON v.id = e.vehicle_id JOIN public.import_queue q ON q.listing_url = e.source_url
     WHERE e.vehicle_id <> 'e37cce1f-fc9b-47c1-81c4-62eec9413bce'));
+SELECT pg_temp.ok('a photo whose analysis was skipped stays skipped', NOT EXISTS (SELECT 1 FROM public.vehicle_images
+  WHERE merged_from_vehicle_id IS NOT NULL AND ai_processing_status <> 'skipped'));
 SELECT pg_temp.ok('no row is deleted and every old one names its successor',
   (SELECT count(*) FROM public.vehicle_images) = 45 + 30 AND (SELECT count(*) FROM public.vehicle_observations) = 9 + 7
   AND NOT EXISTS (SELECT 1 FROM public.vehicle_images WHERE is_superseded AND superseded_by IS NULL)
