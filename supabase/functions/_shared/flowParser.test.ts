@@ -168,3 +168,21 @@ Deno.test("Griots Motors: its gallery has no alt text; the thumbnails are the sa
 Deno.test("Fantasy Junction: the list's sort pages are not cars", () => {
   for (const page of ["year", "make", "price"]) assertEquals(dealerListing(`https://fantasyjunction.com/inventory/${page}`), null);
 });
+
+Deno.test("Grand Prix Classics and Wob: several headings, one of them this car's", () => {
+  const cdn = "https://cdn.prod.website-files.com/64c03f315f72ae2327890476/6a865858a41aea88456695d5_IMG_4074.jpg";
+  const nsx = parseDealerListing(page(`<h1>1998 Acura NSX-T</h1><p><strong>Year: </strong>1998</p><p><strong>Make:</strong> Acura</p><p><strong>Model: </strong>NSX-T</p><p><strong>Vin#:</strong> JH4NA2165WT000082</p><p><strong>Miles:</strong> 12,854</p>
+<img src="${cdn}" alt=""><img src="https://cdn.prod.website-files.com/64c03f315f72ae2327890451/footer.png" alt=""><h1>Image Gallery</h1><h1>Image Gallery</h1><div>Price:</div><div>Inquire</div>`), "https://grandprixclassics.com/vehicle/1998-acura-nsx-t");
+  assertEquals([...pick(nsx).slice(2), nsx?.image_urls], [1998, "Acura", "NSX-T", "JH4NA2165WT000082", null, 12854, "unknown", [cdn]]);
+  const shot = "https://wobcars.com/wp-content/uploads/2025/12/36A1395-1.jpg";
+  const miura = parseDealerListing(page(`<img src="https://wobcars.com/wp-content/uploads/2023/01/logo-black-scaled.png"><h1>1968 Lamborghini Miura P400</h1><img src="${shot}"><div>Price Available on Request</div><div>Submit an Offer or Request a Price</div>
+<h4>Other Vehicles in Our Inventory</h4><h1><a href="/product/x/">27k-Mile 2002 Ferrari 575M Maranello</a></h1><img src="https://wobcars.com/wp-content/uploads/2024/01/other.jpg"><h1>1968 Lamborghini Miura P400</h1>`), "https://wobcars.com/product/1968-lamborghini-miura-p400/");
+  assertEquals([...pick(miura).slice(2), miura?.image_urls], [1968, "Lamborghini", "Miura P400", null, null, null, "unknown", [shot]]);
+});
+
+Deno.test("Mohr Imports: the gallery's pictures, and a spec line is not a description", () => {
+  const shot = "https://www.mohrimports.com/thumb_cache/725x475/c75590c444e1d3d32b5e5884b9597d04.jpg";
+  const car = parseDealerListing(page(`<h1>2024 Porsche 911 S/T Heritage Design</h1><div>Offered at:</div><img src="${shot}" alt=""><img src="https://www.mohrimports.com/themes/default/images/logo.png">
+<div><b>Interior Color:</b> Classic Cognac Leather Upholstery w/Cloth Seat Inserts</div><p>This 2024 Porsche 911 S/T is one of 1,963 produced and was optioned with the Heritage Design Package.</p>`), "https://www.mohrimports.com/for-sale/porsche/2024-porsche-911-s-t-heritage-design/1830.html");
+  assertEquals([car?.image_urls, car?.interior_color, car?.description], [[shot], "Classic Cognac Leather Upholstery w/Cloth Seat Inserts", "This 2024 Porsche 911 S/T is one of 1,963 produced and was optioned with the Heritage Design Package."]);
+});

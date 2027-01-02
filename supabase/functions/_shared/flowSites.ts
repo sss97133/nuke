@@ -38,14 +38,15 @@ export const FLOW_SITES = {
     flow: { path: /^\/inventory\/((?:18|19|20)\d{2}-[a-z0-9-]+)\/?$/i, slash: false, usDealer: true, title: /^(.+?)\s+\|\s+Fantasy Junction/i, priceLine: /^(\$[\d,]+)$/, photos: /fantasy-car-photos/ } }),
   // A sold car moves to /cars-sold/. No prices are shown.
   mohr_imports: site({ host: "www.mohrimports.com", slug: "mohr-imports", event: "Mohr Imports", stock: digits,
-    flow: { path: /^\/for-sale\/[a-z0-9-]+\/[a-z0-9-]+\/(\d+)\.html$/i, slash: false, usDealer: true, live: /^offered at/i, photos: /\/uploaded_files\/car\// } }),
+    flow: { path: /^\/for-sale\/[a-z0-9-]+\/[a-z0-9-]+\/(\d+)\.html$/i, slash: false, usDealer: true, live: /^offered at/i, photos: /\/thumb_cache\/725x475\// } }),
   grand_prix_classics: site({ host: "grandprixclassics.com", slug: "grand-prix-classics", event: "Grand Prix Classics", stock: slug,
     current: "https://grandprixclassics.com/inventory/cars",
-    flow: { path: /^\/vehicle\/([a-z0-9-]+)\/?$/i, slash: false, usDealer: true } }),
+    flow: { path: /^\/vehicle\/([a-z0-9-]+)\/?$/i, slash: false, usDealer: true, photos: /\/64c03f315f72ae2327890476\// } }),
   // Cars on Bring a Trailer sit in the same list; those are read there.
   wob_cars: site({ host: "wobcars.com", slug: "wob", event: "Wob", stock: slug,
     current: "https://wobcars.com/our-inventory/",
-    flow: { path: /^\/product\/([a-z0-9-]+)\/?$/i, slash: true, usDealer: true } }),
+    flow: { path: /^\/product\/([a-z0-9-]+)\/?$/i, slash: true, usDealer: true, ends: /^(?:have a question\?|submit an offer or request a price|other vehicles in our inventory|more live auctions)$/i,
+      photos: /\/wp-content\/uploads\/20\d{2}\/\d{2}\/[^/]+\.jpe?g$/i } }),
   // The price stands in the name line: "2017 Jeep Grand Cherokee - $18000", "$ SOLD" once sold.
   hartek: site({ host: "hartek.org", slug: "hartek", event: "Hartek", stock: slug,
     current: "https://hartek.org/inventory",

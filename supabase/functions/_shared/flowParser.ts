@@ -34,7 +34,7 @@ export interface FlowSite {
 }
 
 const LABELS: Record<string, string> = {
-  year: "year", make: "make", model: "model", trim: "trim", series: "trim", vin: "vin", "vin #": "vin", "vin#": "vin", "vin number": "vin", "vin / chassis #": "vin", "chassis #": "vin", "chassis no": "vin",
+  year: "year", make: "make", model: "model", trim: "trim", series: "trim", vin: "vin", "vin #": "vin", "vin#": "vin", "vin number": "vin", "vin / chassis #": "vin", "chassis #": "vin", "chassis#": "vin", "chassis no": "vin",
   mileage: "mileage", miles: "mileage", odometer: "mileage", engine: "engine", "engine size": "engine", "fuel type": "fuel_type", fuel: "fuel_type",
   transmission: "transmission", gearbox: "transmission", drivetrain: "drive", drive: "drive_side", "drive train": "drive", "body style": "body", "body type": "body", "car type": "body", bodystyle: "body",
   "exterior color": "exterior_color", "body color": "exterior_color", exterior: "exterior_color", color: "exterior_color", "interior color": "interior_color", interior: "interior_color",
@@ -97,7 +97,7 @@ export function pageLines(doc: any): { lines: Line[]; h1: number[]; shots: Shot[
     if (n.tagName === "h1" && lines.length > at) {
       // A name split over two elements is one name.
       const own = lines.splice(at), text = tidy(own.map((l) => l.text).join(" "));
-      h1.push(lines.length); lines.push({ parts: [text], text, linked: false });
+      h1.push(lines.length); lines.push({ parts: [text], text, linked: own.every((l) => l.linked) });
     }
   };
   walk(doc, false); flush();
@@ -151,7 +151,10 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   const canonical = heads.filter((n) => n.tagName === "link" && attr(n, "rel") === "canonical").map((n) => identity(attr(n, "href") ?? "")).find(Boolean);
   if (canonical && canonical !== listingUrl) throw Error("dealer_offer_identity_conflict");
 
-  const { lines, h1, shots } = pageLines(doc);
+  const { lines, h1: headings, shots } = pageLines(doc);
+  // A page with several headings: the ones that are links name other cars, and the ones with no year name a part of the page.
+  const own1 = headings.filter((i) => !lines[i].linked), dated = own1.filter((i) => /(?:^|\s)(?:18|19|20)\d{2}(?=\s|$)/.test(lines[i].text));
+  const h1 = headings.length > 1 && dated.length ? dated : headings;
   const pageTitle = tidy((heads.find((n) => n.tagName === "title")?.childNodes ?? []).map((c: any) => c.value ?? "").join(" "));
   // No <h1>: the first printed line that names a year and a known make, else the page title without the site's name.
   const head = site.title || h1.length ? -1 : lines.findIndex((l) => !l.linked && l.text.length <= 120 && carFromName(l.text));
@@ -191,7 +194,7 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   const price_text = sold ? null : offered || one(priced.length ? priced : shown.length ? shown : inName);
   const converted = own.some((l) => /converted from/i.test(l.text));
 
-  const description = site.factsOnly ? null : own.filter((l) => !l.linked && l.text.length >= 60 && !SMALL_PRINT.test(l.text)).map((l) => l.text).join("\n").slice(0, 20_000) || null;
+  const description = site.factsOnly ? null : own.filter((l) => !l.linked && l.text.length >= 60 && !SMALL_PRINT.test(l.text) && l.parts.every((p) => (labelOf(p) ?? "description") === "description")).map((l) => l.text).join("\n").slice(0, 20_000) || null;
   // Pictures printed after this car's part of the page are other cars'. A site that names its end line must show it.
   const until = stop >= 0 ? from + 1 + stop : site.ends ? -1 : Infinity;
   const alt = (n: any) => tidy(attr(n, "alt") ?? "").toLowerCase(), nameKey = name.toLowerCase();
