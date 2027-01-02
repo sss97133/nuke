@@ -69,11 +69,14 @@ export async function readWaitingCards(
 
 // One site, one request at a time. poll-craigslist starts at every fifth minute (cron */5) and the waiting-card job at minute 3
 // of every 5, but both calls can start late (measured 2027-01-02: 26 s to 102 s after their minute), and on 00:25:33Z the
-// waiting-card run ended one second before poll-craigslist began. So the reader stops 10 s before the next poll's minute, and does
+// waiting-card run ended one second before poll-craigslist began. So the reader stops 20 s before the next poll's minute, and does
 // not start while another Craigslist run is reading.
 export const CRAIGSLIST_POLL_EVERY_MS = 5 * 60_000;
-/** No waiting-card read starts this close to the next poll-craigslist minute. */
-export const STOP_BEFORE_POLL_MS = 10_000;
+/**
+ * No waiting-card read starts this close to the poll-craigslist minute that followed the run's start. A read took about 2.5 s
+ * in the first 60 live reads (2027-01-02 00:24-00:35Z), so 20 s leaves room for a slow one to finish first.
+ */
+export const STOP_BEFORE_POLL_MS = 20_000;
 /** A Craigslist run older than this is not waited for: a run ends within 150 s or the platform ends it. */
 export const OTHER_RUN_WINDOW_MS = 180_000;
 
@@ -81,9 +84,12 @@ export function msUntilNextCraigslistPoll(nowMs: number): number {
   return CRAIGSLIST_POLL_EVERY_MS - (((nowMs % CRAIGSLIST_POLL_EVERY_MS) + CRAIGSLIST_POLL_EVERY_MS) % CRAIGSLIST_POLL_EVERY_MS);
 }
 
-/** True when the next waiting-card read could still be under way when poll-craigslist starts. */
-export function tooCloseToNextPoll(nowMs: number): boolean {
-  return msUntilNextCraigslistPoll(nowMs) < STOP_BEFORE_POLL_MS;
+/**
+ * The run's one stop time, fixed when it starts: the next poll-craigslist minute less the margin. Fixed, not sampled per read,
+ * so a read that runs across the minute cannot roll the stop forward to the poll after.
+ */
+export function waitingReadStopAt(runStartMs: number): number {
+  return runStartMs + msUntilNextCraigslistPoll(runStartMs) - STOP_BEFORE_POLL_MS;
 }
 
 /**
