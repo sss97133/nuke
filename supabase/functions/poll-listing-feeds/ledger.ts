@@ -369,6 +369,15 @@ export function isEnrichmentFailedReject(ingest: IngestOutcome): boolean {
 }
 
 /**
+ * The page answered 410 Gone: the post was taken down, and no retry will bring it back. Settled at once, not retried three
+ * times. Measured 2027-01-02 00:24Z: 18 of the first 20 unopened Craigslist cards read answered "enrichment_failed: HTTP 410".
+ */
+export function isGoneReject(ingest: IngestOutcome): boolean {
+  return isEnrichmentFailedReject(ingest)
+    && statusCodes([ingest.reason, ingest.enrichment_error].filter(Boolean).join(" ")).includes(410);
+}
+
+/**
  * A post whose year, make or model could not be read (a seller who left the model blank: "75 datsun"). Measured
  * 2026-10-15 on Craigslist, 10 h of post pages: 73 of 332 fetched pages (22%) ended here with no ledger row, so every
  * poll fetched them again for as long as they stayed on a search page. They now take the failed schedule: a retry a day,
@@ -434,6 +443,8 @@ export function ledgerWriteFor(input: {
   if (ingest.status === "error") {
     const message = String(ingest.error || ingest.reason || "ingest request outcome unavailable");
     outcome = { status: "failed", message, failure_category: failureCategoryFor(message), landed: null };
+  } else if (isGoneReject(ingest)) {
+    outcome = null;
   } else if (isEnrichmentFailedReject(ingest)) {
     const extractorError = String(ingest.enrichment_error ?? "").trim();
     const message = String(ingest.reason);
