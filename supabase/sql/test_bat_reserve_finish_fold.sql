@@ -101,8 +101,7 @@ AS $function$
                                   WHERE p.model_version IN (32, 33) AND p.predicted_at >= f.from_at AND p.predicted_at < f.to_at)))
                  FROM fault f)
   );
-$function$
-
+$function$;
 INSERT INTO auction_events VALUES
  ('c6d79cd2-b2d3-41e7-a840-d8e2b4c67b0d','0d054715-e07a-46ff-89c9-9a4f8620f3b2','bat',
   'https://bringatrailer.com/listing/1977-porsche-911s-targa-83','sold','2026-12-03 18:39:55Z',55000,55000,NULL,false,
