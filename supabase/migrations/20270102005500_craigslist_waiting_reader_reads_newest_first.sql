@@ -13,7 +13,7 @@
 -- poll-craigslist began. At minute 2 the same delay lands the reads in the middle of the gap.
 --
 -- In the same change (no SQL): a 410 answer is settled at once, not retried three times (ledger.ts isGoneReject); the reader
--- stops 10 s before each poll-craigslist minute and does not start while another Craigslist run is reading (waitingCards.ts).
+-- stops 20 s before the poll-craigslist minute after it starts and does not start while another Craigslist run is reading (waitingCards.ts).
 --
 -- Rows written: the function, one index made and one dropped, one listing_feeds row, one cron.job row, its change log row,
 -- and the 39 import_queue rows below. Undo: restore the function and index from 20270101234500, set the feed's

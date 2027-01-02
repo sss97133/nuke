@@ -5,7 +5,7 @@ import {
   otherCraigslistRunActive,
   OTHER_RUN_WINDOW_MS,
   readWaitingCards,
-  tooCloseToNextPoll,
+  waitingReadStopAt,
   waitingUrls,
   WAITING_CARDS_STRATEGY,
 } from "./waitingCards.ts";
@@ -61,14 +61,15 @@ Deno.test("the plan reads the window in its order and leaves a ledgered failure 
   assertEquals(plan.backoff, 1);
 });
 
-Deno.test("the reader stops 10 s before each poll-craigslist minute and reads freely before that", () => {
+Deno.test("the run's stop time is fixed at its start: 20 s before the next poll-craigslist minute", () => {
   const at = (m: number, s: number) => Date.UTC(2027, 0, 2, 0, m, s);
   equal(msUntilNextCraigslistPoll(at(25, 0)), 300_000);
   equal(msUntilNextCraigslistPoll(at(28, 40)), 80_000);
-  equal(tooCloseToNextPoll(at(29, 49)), false);
-  equal(tooCloseToNextPoll(at(29, 51)), true);
-  equal(tooCloseToNextPoll(at(29, 59)), true);
-  equal(tooCloseToNextPoll(at(30, 1)), false);
+  equal(waitingReadStopAt(at(28, 40)), at(29, 40));
+  equal(waitingReadStopAt(at(29, 45)), at(29, 40), "a run that starts inside the margin reads nothing");
+  // The stop does not move with the clock: a read that ends at 00:30:05 is still past the 00:29:40 stop.
+  const stop = waitingReadStopAt(at(27, 0));
+  assert(at(29, 39) < stop && at(30, 5) >= stop);
 });
 
 const runsClient = (answer: { data: unknown; error: unknown } | "throw") => {
