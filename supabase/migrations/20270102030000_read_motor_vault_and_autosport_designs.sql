@@ -6,7 +6,7 @@
 --
 -- WHAT. Rows only, as in 20270102003000: observation_sources (2 updated), listing_feeds, classified_ask_sources,
 -- field_evidence_source_type_map and source_flow_rules (2 each). Parser: flowParser.ts, a row a site in flowSites.ts.
--- Reverse: supabase/sql/revert_20270102013000_read_motor_vault_and_autosport_designs.sql
+-- Reverse: supabase/sql/revert_20270102030000_read_motor_vault_and_autosport_designs.sql
 BEGIN;
 SET LOCAL statement_timeout = '20s';
 SET LOCAL lock_timeout = '5s';
@@ -49,7 +49,7 @@ ON CONFLICT (source_platform) DO NOTHING;
 
 INSERT INTO public.field_evidence_source_type_map (raw_source_type, observation_source_slug, method, artifact_kind, provenance_role, basis, mapped_by)
 SELECT n.feed, o.slug, 'listing_page', 'listing', 'asserted', 'observation_sources ' || o.slug || ' (' || o.species || '); written by extractor dealer_flow_v1',
-       'migration 20270102013000_read_motor_vault_and_autosport_designs'
+       'migration 20270102030000_read_motor_vault_and_autosport_designs'
   FROM new_reads n JOIN public.observation_sources o ON o.slug = n.slug
 ON CONFLICT (raw_source_type) DO NOTHING;
 

@@ -1,4 +1,4 @@
--- Undo 20270102013000_read_motor_vault_and_autosport_designs: stop reading the two dealers and take them off the board.
+-- Undo 20270102030000_read_motor_vault_and_autosport_designs: stop reading the two dealers and take them off the board.
 -- The sources, their type map and the cars already landed stay, because observations point at them.
 BEGIN;
 SET LOCAL statement_timeout = '15s';

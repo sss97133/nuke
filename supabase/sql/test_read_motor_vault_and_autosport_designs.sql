@@ -15,15 +15,15 @@ CREATE TABLE public.source_flow_rules (source_key text PRIMARY KEY CHECK (source
   quiet_after interval NOT NULL CHECK (quiet_after >= interval '1 day'), basis text NOT NULL CHECK (length(btrim(basis)) >= 20));
 INSERT INTO public.observation_sources (slug, display_name, category, species, species_evidence, supported_observations)
 VALUES ('motor-vault', 'Motor Vault', 'dealer', 'dealer', '{"examined":["x"],"seen":"what was seen"}', '{sale_result}'), ('autosport-designs', 'Autosport Designs', 'dealer', 'dealer', NULL, NULL);
-\ir ../migrations/20270102013000_read_motor_vault_and_autosport_designs.sql
-\ir ../migrations/20270102013000_read_motor_vault_and_autosport_designs.sql
+\ir ../migrations/20270102030000_read_motor_vault_and_autosport_designs.sql
+\ir ../migrations/20270102030000_read_motor_vault_and_autosport_designs.sql
 DO $$ BEGIN
   IF (SELECT count(*) FROM public.listing_feeds) <> 2 OR (SELECT count(*) FROM public.classified_ask_sources) <> 2
     OR (SELECT count(*) FROM public.field_evidence_source_type_map) <> 2 OR (SELECT count(*) FROM public.source_flow_rules) <> 2 THEN RAISE EXCEPTION 'rows are missing or doubled'; END IF;
   IF (SELECT search_criteria ->> 'newest_first' FROM public.listing_feeds WHERE source_slug = 'autosport_designs') <> 'true' THEN RAISE EXCEPTION 'old sold cars would be read first'; END IF;
   IF (SELECT supported_observations::text || (species_evidence ->> 'seen') FROM public.observation_sources WHERE slug = 'motor-vault') <> '{sale_result,listing}what was seen' THEN RAISE EXCEPTION 'what the source said before was lost'; END IF;
 END $$;
-\ir revert_20270102013000_read_motor_vault_and_autosport_designs.sql
+\ir revert_20270102030000_read_motor_vault_and_autosport_designs.sql
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM public.listing_feeds) OR EXISTS (SELECT 1 FROM public.classified_ask_sources) OR EXISTS (SELECT 1 FROM public.source_flow_rules)
     OR (SELECT count(*) FROM public.observation_sources) <> 2 THEN RAISE EXCEPTION 'revert is wrong'; END IF;
