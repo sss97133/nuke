@@ -37,8 +37,8 @@ import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";
 import { HAGERTY, hagertyArchivePage } from "../_shared/hagertyDoor.ts";
-import { DEALERS, dealerParserVersion, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
-import { dealerReadIsFresh, sitemapLastmods } from "./dealerSitemap.ts";
+import { DEALERS, dealerListing, dealerOwnLinks, dealerPace, dealerParserVersion, dealerPreferredFirst, dealerSpecies, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
+import { dealerReadIsFresh, ownListings, rotatingAddress, sitemapLastmods } from "./dealerSitemap.ts";
 import { gatewayInventoryUrls } from "../_shared/gatewayParser.ts";
 import { readGatewayBrowserCapture } from "../_shared/gatewayCapture.ts";
 import { fetchMecumFeedUrls } from "../_shared/mecumSearch.ts";
@@ -682,17 +682,30 @@ export async function pollFirecrawlHtmlFeed(
       supabase.from("observation_sources").select("id,species,supported_observations").eq("slug", DEALERS[dealer].slug).maybeSingle(),
       supabase.functions.invoke("ingest", { method: "GET" }),
     ]);
-    if (source.error || source.data?.species !== "dealer" || !source.data.supported_observations?.includes("listing")) return await failFeed("blocked: dealer source not registered");
+    if (source.error || source.data?.species !== dealerSpecies(dealer) || !source.data.supported_observations?.includes("listing")) return await failFeed("blocked: dealer source not registered");
     if (capability.error || capability.data?.capabilities?.[dealerVersion!.replace(/_v\d+$/, "_native")] !== true) return await failFeed("blocked: native dealer intake not deployed");
     nativeSourceId = source.data.id;
-    const page = await archiveFetch(feed.feed_url, { platform: feed.source_slug, useFirecrawl: false,
-      firecrawlOnBlock: false, skipCache: true, includeMarkdown: false,
-      directFetchOptions: { publicOnly: true }, callerName: "poll-listing-feeds:dealer-native" });
-    if (!page.html || page.error || page.archiveError || page.statusCode !== 200 || !page.snapshotId
-      || isAwsWafChallengeHtml(page.html) || isGarbageHtml(page.html, feed.source_slug)) return await failFeed("blocked: dealer public inventory unavailable");
-    urls = extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
-      feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug);
-    dealerLastmods = sitemapLastmods(page.html);
+    // A large site splits its sitemap: the feed row names the first file, `more_urls` the rest. One that cannot be read
+    // fails the poll, so a missing part never reads as listings that are gone.
+    const more: unknown = feed.search_criteria?.more_urls;
+    const addresses = [feed.feed_url, ...(Array.isArray(more) ? more : []).filter((u): u is string => typeof u === "string").slice(0, 4)];
+    const turn = rotatingAddress(feed.search_criteria?.rotate, feed.poll_interval_minutes, Date.now());
+    if (turn && !addresses.includes(turn)) addresses.push(turn);
+    for (const address of addresses) {
+      const page = await archiveFetch(address, { platform: feed.source_slug, useFirecrawl: false,
+        firecrawlOnBlock: false, skipCache: true, includeMarkdown: false,
+        directFetchOptions: { publicOnly: true }, callerName: "poll-listing-feeds:dealer-native" });
+      if (!page.html || page.error || page.archiveError || page.statusCode !== 200 || !page.snapshotId
+        || isAwsWafChallengeHtml(page.html) || isGarbageHtml(page.html, feed.source_slug)) return await failFeed("blocked: dealer public inventory unavailable");
+      const lastmods = sitemapLastmods(page.html);
+      // A labelled site's sitemap can spell its addresses another way (www or not); the listing's identity is the one that counts.
+      const own = (u: string) => dealerListing(u)?.url ?? u;
+      for (const [u, at] of lastmods) dealerLastmods.set(own(u), at);
+      urls.push(...(dealerOwnLinks(dealer) ? ownListings(page.html, address, dealer)
+        : extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
+          feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug)).map(own));
+    }
+    urls = [...new Set(urls)].slice(0, 3000);
   } else if (feed.source_slug === "gateway_classics") {
     try {
       const capture = await readGatewayBrowserCapture(supabase, feed.feed_url, true, feed.poll_interval_minutes * 60);
@@ -936,6 +949,7 @@ export async function pollFirecrawlHtmlFeed(
   // (HTTP/2 stream error), so query in batches of 40.
   const onVehicles = new Set<string>();
   const ledgerRows = new Map<string, LedgerKnown>();
+  let taste = new Map<string, number>();
   const nativeLedger = new Map<string, any>();
   // A Craigslist search page lists ~350 posts: nine chunks of two lookups each, one after another, cost several seconds of a
   // 110 s run per feed (measured 2026-10-15: 9 feeds finished per run). The chunks are independent, so they go in waves of four.
@@ -979,7 +993,7 @@ export async function pollFirecrawlHtmlFeed(
       const valid = o && o.is_superseded === false && o.vehicle_id === ledgerRows.get(url)?.vehicle_id && o.source_id === nativeSourceId && o.source_url === url && o.extraction_method === dealerVersion
         && o.raw_source_ref === `listing_page_snapshots:${receipt.snapshot_id}` && Number.isFinite(clock) && clock <= Date.now();
       const fresh = valid && dealerReadIsFresh({ readAt: clock, now: Date.now(), intervalMs: feed.poll_interval_minutes * 60_000,
-        sold: receipt.availability === "sold", lastmod: dealerLastmods.get(url) });
+        sold: receipt.availability === "sold", lastmod: dealerLastmods.get(url), datedPages: dealerPreferredFirst(dealer!) });
       if (valid) proved.set(url, clock);
       if (fresh) onVehicles.add(url);
       const prior = ledgerRows.get(url);
@@ -988,6 +1002,13 @@ export async function pollFirecrawlHtmlFeed(
     // Missing canonical evidence first, then oldest source reads. Existing failed
     // backoff and terminal native rejections remain with the ordinary planner.
     urls.sort((a, b) => Number(proved.has(a)) - Number(proved.has(b)) || (proved.get(a) ?? 0) - (proved.get(b) ?? 0));
+    // A marketplace holds far more than one poll reads, so its preferred vehicles go first, read before or not.
+    if (dealerPreferredFirst(dealer!) && budget.remainingMs() > 20_000) {
+      const read = await readUrlTaste(supabase, urls, Math.min(3000, budget.remainingMs() - 15_000));
+      if (read.taste.size > 0) urls = orderByTaste(urls, read.taste);
+      result.taste = { scored: read.taste.size, preferred_found: countPreferred(urls, read.taste), error: read.error };
+      taste = read.taste;
+    }
   }
   const ccRefreshes = new Map<string, number>();
   if (nativeCc) {
@@ -1009,7 +1030,6 @@ export async function pollFirecrawlHtmlFeed(
   // reads, order it by the taste of each URL's year, make and model so the cap
   // goes to preferred vehicles. Native dealer and CC pages keep their own order.
   // A failed score read keeps the page order.
-  let taste = new Map<string, number>();
   const readCap = Math.min(MAX_NEW_INGESTS_PER_POLL, allocation);
   if (!nativeDealer && !nativeCc && !waitingCards && readCap > 0 && urls.length > readCap && budget.remainingMs() > 20_000) {
     const read = await readUrlTaste(supabase, urls, Math.min(3000, budget.remainingMs() - 15_000));
@@ -1020,9 +1040,10 @@ export async function pollFirecrawlHtmlFeed(
   const cardPick = feed.source_slug === "craigslist" && !feed.search_criteria?.listing_url_regex && !waitingCards ? priority : undefined;
   if (cardPick && allocation > 0 && urls.length > allocation) await cardPick.prepare(budget.remainingMs());
   // CC reserves the first slot for a due retry and keeps uncaptured lots ahead of refreshes.
+  const pace = nativeDealer ? dealerPace(dealer!) : { everyMs: 250, pages: Infinity };
   const plan = nativeCc
     ? planCollectingCarsIngests(urls, ledgerRows, ccRefreshes, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation))
-    : planIngests(urls, onVehicles, ledgerRows, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation),
+    : planIngests(urls, onVehicles, ledgerRows, new Date(), Math.min(MAX_NEW_INGESTS_PER_POLL, allocation, pace.pages),
     // The waiting-card reader spends its reads on first reads only; revisits stay with the search feeds.
     feed.source_slug === "craigslist" && !waitingCards ? { ...CRAIGSLIST_REVISIT, max: Math.min(CRAIGSLIST_REVISIT.max, budget.revisitAllowance()) } : null,
     cardPick?.choose);
@@ -1118,6 +1139,8 @@ export async function pollFirecrawlHtmlFeed(
   };
 
   let replayPreflightMs = 0, replayPreflightFailures = 0;
+  // The sitemap was this site's last request, so a site that asks for more than the usual pause gets it before its first page too.
+  if (toIngest.length > 0 && pace.everyMs > 250) await new Promise((r) => setTimeout(r, pace.everyMs));
   for (const url of toIngest) {
     let ccPin: { snapshot_id: string; expected_sha256: string } | undefined;
     if (historyPage?.freshClassificationUrls.has(url)) {
@@ -1247,7 +1270,8 @@ export async function pollFirecrawlHtmlFeed(
     if (Date.now() - lastFlushAt >= FLUSH_AFTER_MS) await flushLedger();
 
     // Small delay between ingests to be polite; a Craigslist ingest is a live page fetch, so keep it to 1 per 2 s.
-    const spacing = feed.source_slug === "craigslist" ? Math.max(250, SITE_MIN_SPACING_MS - (Date.now() - attemptStarted)) : 250;
+    const everyMs = feed.source_slug === "craigslist" ? SITE_MIN_SPACING_MS : pace.everyMs;
+    const spacing = url === toIngest.at(-1) ? 250 : Math.max(250, everyMs - (Date.now() - attemptStarted));
     await new Promise((r) => setTimeout(r, spacing));
   }
   await flushLedger();
