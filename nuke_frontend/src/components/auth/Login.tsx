@@ -173,6 +173,23 @@ const Login = () => {
     }
   };
   
+  // A person who joined from their assistant signed in by emailed link and has no password.
+  const handleEmailLink = async () => {
+    if (!email.trim()) { setError('Enter your email first.'); return; }
+    setError(null); setMessage(null); setLoading(true);
+    try {
+      // The link opens from their mail, often in a new tab, so where to go travels in the address.
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: { emailRedirectTo: `${window.location.origin}/auth/callback?returnUrl=${encodeURIComponent(getReturnUrl())}`, shouldCreateUser: true },
+      });
+      if (error) throw error;
+      setMessage('Check your email. The link signs you in.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'The link could not be sent. Try again.');
+    } finally { setLoading(false); }
+  };
+
   const handleFacebookLogin = async () => {
     try {
       setError(null);
@@ -234,7 +251,7 @@ const Login = () => {
       }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'github',
-        options: {},
+        options: { redirectTo: window.location.origin + '/auth/callback' },
       });
       if (error) throw error;
     } catch (err: any) {
@@ -255,7 +272,7 @@ const Login = () => {
       }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: {},
+        options: { redirectTo: window.location.origin + '/auth/callback' },
       });
       if (error) throw error;
     } catch (err: any) {
@@ -555,6 +572,12 @@ const Login = () => {
                   Back to phone number
                 </button>
               </div>
+            )}
+
+            {authMethod === 'email' && mode === 'signin' && (
+              <button type="button" onClick={() => void handleEmailLink()} className="button button-secondary w-full" disabled={loading} style={{ marginBottom: '16px' }}>
+                Email me a sign-in link
+              </button>
             )}
 
             {authMethod === 'email' && (

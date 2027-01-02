@@ -68,6 +68,11 @@ Deno.test("a car on the dealer's current inventory lands as an active listing, a
   assertEquals([later.of("vehicle_events")[0].method, later.of("vehicle_events")[0].body.event_status], ["PATCH", "sold"]);
 });
 
+Deno.test("an inventory page that links its cars by path alone still counts", async () => {
+  const w = await world(page({ sold: false }), `<a href="${new URL(url).pathname}">1974 Chevrolet Monte Carlo</a>`);
+  assertEquals((await w.capture()).fields.availability, "for_sale");
+});
+
 Deno.test("no badge and not on the current inventory, or an inventory that cannot be read, writes nothing", async () => {
   const unlisted = await world(page({ sold: false }), `<a href="${url}-2/">another car</a>`);
   await assertRejects(unlisted.capture, Error, "dealer_sale_status_not_established");

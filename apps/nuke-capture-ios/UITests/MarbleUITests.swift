@@ -68,8 +68,10 @@ final class MarbleUITests: XCTestCase {
         marble.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: lot.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 1.5)
         XCTAssertTrue(waitForHittable(app.buttons["orb.tool.open"]), "let go over a car it opens with that car's tools")
         XCTAssertTrue(app.staticTexts["1989 Porsche 911"].exists)
-
-        app.buttons["orb.tools"].tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.key.b"]))
+        XCTAssertTrue(app.staticTexts["The ad doesn't mention rust."].waitForExistence(timeout: 5), "it says what is kept on the car")
+        app.buttons["orb.tool.seller"].tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.toSeller"]), "the question is read before it is taken along")
+        app.buttons["Back"].firstMatch.tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.tool.ask"]))
+        app.buttons["orb.tool.ask"].tap(); XCTAssertTrue(waitForHittable(app.buttons["orb.key.b"]))
         for k in ["b", "r", "o", "n", "c", "o"] { app.buttons["orb.key.\(k)"].tap() }
         app.buttons["orb.send"].tap()
         XCTAssertTrue(app.navigationBars["Cars"].waitForExistence(timeout: 5)); XCTAssertEqual(app.staticTexts["orb.words"].exists, false)

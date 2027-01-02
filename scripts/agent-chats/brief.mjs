@@ -45,7 +45,10 @@ const day = (t) => new Date(t).toLocaleDateString('en-US', { year: 'numeric', mo
 export const carLine = (car) => (car ? `The car: ${[car.year, car.make, car.model, car.trim].filter(Boolean).join(' ')}. Its id in Nuke is ${car.id}.` : '');
 
 // notes: what the runner's folder holds about this car (rulings, where papers are), as text.
-export const briefFor = ({ car, notes }) => [BRIEF, carLine(car), notes].filter(Boolean).join('\n\n');
+// What Nuke already has on the car's ad, so nobody is asked for a link or a price that is there (2027-01-01: one was).
+export const knownLine = (k) => (k?.says?.length ? `What Nuke holds on its price and its ad right now, from orb_car_read:\n${k.says.map((x) => `- ${x.says}`).join('\n')}${k.url ? `\nThe ad: ${k.url}` : ''}\nDon't ask for what stands here. A price far under what such cars sell for is worth saying, with both figures.` : '');
+
+export const briefFor = ({ car, known, notes }) => [BRIEF, carLine(car), knownLine(known), notes].filter(Boolean).join('\n\n');
 
 // The person's message as the session gets it. question: the one it answers. photos: where those of that question are now.
 // earlier: the chat it goes on from, whose text lies in the folder.

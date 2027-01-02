@@ -1,5 +1,5 @@
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
-import { dealerListing, dealerParserVersion, parseDealerListing, DEALERS, type DealerPlatform } from "../_shared/dealerParser.ts";
+import { dealerListing, dealerParserVersion, dealerSpecies, parseDealerListing, DEALERS, type DealerPlatform } from "../_shared/dealerParser.ts";
 import { intakeThrottle } from "../poll-listing-feeds/ledger.ts";
 import { landClassifiedListing } from "./classifiedEvent.ts";
 import { normalizeVehicleFields } from "../_shared/normalizeVehicle.ts";
@@ -24,7 +24,10 @@ export async function onCurrentInventory(platform: DealerPlatform, url: string, 
   const dealer = DEALERS[platform];
   if (!("current" in dealer)) return null;
   const first = new URL(dealer.current);
-  const linked = new RegExp(`href=["']${url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?["']`, "i");
+  const literal = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // An inventory page can link its cars by path alone.
+  const escaped = literal(url), path = literal(url.slice(new URL(url).origin.length));
+  const linked = new RegExp(`href=["'](?:${escaped}|${path})/?["']|<loc>\\s*${escaped}/?\\s*</loc>`, "i");
   for (let page = 1; page <= 5; page++) {
     const address = page === 1 ? first.href : `${first.origin}${first.pathname}page/${page}/${first.search}`;
     const read = await fetchPage(address, { platform, maxAgeSec, useFirecrawl: false, firecrawlOnBlock: false,
@@ -44,7 +47,7 @@ export async function prepareDealerCapture(db: any, url: string, fetchPage = arc
     db.from("listing_feeds").select("enabled,poll_interval_minutes").eq("source_slug", listing.platform).single(),
     db.from("platform_config").select("config_value").eq("config_key", "source_intake").maybeSingle(),
   ]);
-  if (source.error || source.data?.species !== "dealer" || !source.data.supported_observations?.includes("listing")) throw Error("dealer_source_not_registered");
+  if (source.error || source.data?.species !== dealerSpecies(listing.platform) || !source.data.supported_observations?.includes("listing")) throw Error("dealer_source_not_registered");
   // Missing/ambiguous feed controls are a hold, including fresh installations.
   // This repair never creates or enables a collection target implicitly.
   if (feed.error || !feed.data || config.error) throw Error("dealer_controls_unavailable");

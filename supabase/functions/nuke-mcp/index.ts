@@ -6,6 +6,7 @@ import { noteUsage, openUsage, reportUsage } from "../_shared/apiUsage.ts";
 import { projectSecretKey } from "../_shared/supabaseKeys.ts";
 import { publicClient } from "../_shared/vehicleReader.ts";
 import { initAdvisorHandlers } from "../mcp-connector/advisor/protocol.ts";
+import { opensPicture } from "./ownCars.ts";
 import { createServer, type Login } from "./server.ts";
 
 const URL_ = Deno.env.get("SUPABASE_URL")!;
@@ -50,6 +51,7 @@ Deno.serve(reportUsage(createServer({
   login,
   note: (req, outcome) => noteUsage(req, { outcome }),
   rpc: async (fn, args) => await sb.rpc(fn, args),
+  opensPicture,
   insertPhoto: async (row) => await sb.from("vehicle_images").insert(row),
   fileFact: async (body) => {
     const res = await fetch(`${URL_}/functions/v1/ingest-observation`, {

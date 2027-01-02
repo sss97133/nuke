@@ -1,13 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { readCachedSession } from '../utils/cachedSession';
 import { UniversalImageUpload } from '../components/UniversalImageUpload';
 import { useAuth } from '../hooks/useAuth';
+import { CarPhotos } from './CarPhotos';
 
 const Capture: React.FC = () => {
   // Tear down the old preview URLs and camera when the account changes.
   const { user } = useAuth();
+  const car = useSearchParams()[0].get('car');
+  if (car && user) return <CarPhotos key={`${user.id}:${car}`} carId={car} userId={user.id} />;
   return <AccountCapture key={user?.id ?? 'signed-out'} />;
 };
 

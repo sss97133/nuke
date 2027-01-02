@@ -67,6 +67,14 @@ function getHeaders(attempt: number, publicOnly = false): Record<string, string>
   };
 }
 
+/** A sitemap served as a .gz file arrives zipped, because the file itself is the zip and no Content-Encoding says so. */
+export async function bodyText(response: Response, url: string): Promise<string> {
+  if (!new URL(url).pathname.endsWith(".gz")) return await response.text();
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
+  return await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).text();
+}
+
 export async function fetchPage(
   url: string,
   options?: FetchOptions
@@ -127,7 +135,7 @@ export async function fetchPage(
           });
           lastStatus = redirectResp.status;
           if (redirectResp.ok) {
-            const html = await redirectResp.text();
+            const html = await bodyText(redirectResp, redirectUrl);
             if (isLoginPage(html)) {
               console.error(`[hybridFetcher] AUTH_REQUIRED: Redirect target is login page`);
               return {
@@ -149,7 +157,7 @@ export async function fetchPage(
           lastError = `Redirect follow failed (${response.status} -> ${location.slice(0, 100)})`;
         }
       } else if (response.ok) {
-        const html = await response.text();
+        const html = await bodyText(response, url);
 
         // Check for login page disguised as 200 OK
         if (isLoginPage(html)) {

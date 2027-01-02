@@ -251,7 +251,9 @@ export interface IntakeRunTarget {
   counts: Record<string, number>;
 }
 const intakeReasons = new Set(['paused', 'invocation_limit', 'source_limit', 'worker_deadline',
-  'billing', 'rate_limited', 'blocked', 'timeout', 'worker_failed', 'query_failure', 'controls_zero', 'no_due_targets']);
+  'billing', 'rate_limited', 'blocked', 'timeout', 'worker_failed', 'query_failure', 'controls_zero', 'no_due_targets',
+  // The Craigslist waiting-card reader (poll-listing-feeds/waitingCards.ts) gives the site to poll-craigslist.
+  'craigslist_poll_next', 'craigslist_run_in_progress']);
 export const INTAKE_RUN_COUNT_KEYS = ['discovered_items', 'queue_rows_acknowledged', 'ingestion_requests',
   'landed_ledger_acknowledged', 'ledger_write_failures', 'known_or_matched', 'backing_off'] as const;
 

@@ -17,11 +17,11 @@
  */
 import { vehicleEventWriterFor, type VehicleEventWriteResult } from "../_shared/vehicleEventWrite.ts";
 const writeVehicleEventByKey = vehicleEventWriterFor("ingest:classified");
-import { DEALERS, isDealerPlatform } from "../_shared/dealerParser.ts";
+import { DEALERS, isDealerPlatform, type DealerPlatform } from "../_shared/dealerParser.ts";
 import { normalizeListingUrl } from "../_shared/urlNormalization.ts";
 import { recordSellerTypes, sellerTypeRow, type SellerType } from "../_shared/sellerType.ts";
 
-export type ClassifiedPlatform = "gr_auto_gallery" | "streetside_classics" | "gmtv_garage" | "gateway_classics" | "classiccars" | "ksl" | "facebook_marketplace";
+export type ClassifiedPlatform = DealerPlatform | "gateway_classics" | "classiccars" | "ksl" | "facebook_marketplace";
 
 export function classifiedPlatform(url: string | null | undefined): ClassifiedPlatform | null {
   try {
