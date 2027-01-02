@@ -24,7 +24,7 @@ export function dealerReadIsFresh(a: { readAt: number; now: number; intervalMs: 
 }
 
 /** Every address on a list page or in a sitemap that is one of this site's own listings, in the page's order. */
-export function ownListings(body: string, pageUrl: string, platform: DealerPlatform): string[] {
+export function ownListings(body: string, pageUrl: string, platform: DealerPlatform, newestFirst = false): string[] {
   const out = new Set<string>();
   for (const m of body.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>|\shref=(?:"([^"]+)"|'([^']+)')/gi)) {
     try {
@@ -32,9 +32,11 @@ export function ownListings(body: string, pageUrl: string, platform: DealerPlatf
       if (dealerListing(u.href)?.platform === platform) out.add(u.href);
     } catch { /* not an address */ }
   }
-  const urls = [...out];
+  const urls = [...out], number = (u: string) => Number(dealerListing(u)?.stock_id) || 0;
+  // A sitemap that keeps years of sold cars starts with the oldest; the site numbers its cars as they arrive.
+  if (newestFirst) return urls.sort((a, b) => number(b) - number(a));
   if (!dealerForSaleFirst(platform)) return urls;
-  const number = (u: string) => Number(dealerListing(u)!.stock_id), sold = urls.findIndex((u, i) => i > 0 && number(u) < number(urls[i - 1]));
+  const sold = urls.findIndex((u, i) => i > 0 && number(u) < number(urls[i - 1]));
   return sold < 0 ? urls : urls.slice(0, sold);
 }
 

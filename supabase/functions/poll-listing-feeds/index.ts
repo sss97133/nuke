@@ -702,7 +702,7 @@ export async function pollFirecrawlHtmlFeed(
       // A labelled site's sitemap can spell its addresses another way (www or not); the listing's identity is the one that counts.
       const own = (u: string) => dealerListing(u)?.url ?? u;
       for (const [u, at] of lastmods) dealerLastmods.set(own(u), at);
-      urls.push(...(dealerOwnLinks(dealer) ? ownListings(page.html, address, dealer)
+      urls.push(...(dealerOwnLinks(dealer) ? ownListings(page.html, address, dealer, feed.search_criteria?.newest_first === true)
         : extractListingUrlsByRegex(page.html, null, feed.search_criteria?.listing_url_regex ?? "(?!)",
           feed.search_criteria?.listing_url_prefix ?? null, feed.source_slug)).map(own));
     }

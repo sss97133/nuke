@@ -31,6 +31,14 @@ Deno.test("list pages take turns by the clock, one a poll, and come round again"
   assertEquals([rotatingAddress(undefined, 60, 0), rotatingAddress([{ url: "https://a.test/", pages: 3 }], 60, 0)], [null, null]);
 });
 
+Deno.test("a sitemap that keeps old sold cars can be read newest first", () => {
+  const u = (n: number) => `https://www.autosportdesigns.com/used-vehicle-1989-ferrari-328gts-c-${n}/`, xml = [222, 2509, 31].map((n) => `<loc>${u(n)}</loc>`).join("");
+  assertEquals(ownListings(xml, "https://www.autosportdesigns.com/sitemap.xml", "autosport_designs", true), [2509, 222, 31].map(u));
+  assertEquals(ownListings(xml, "https://www.autosportdesigns.com/sitemap.xml", "autosport_designs"), [222, 2509, 31].map(u));
+  const gtx = "https://www.motorvault.com/1968-chevrolet-corvette-427/390-convertible";
+  assertEquals(ownListings(`<a href="/1968-chevrolet-corvette-427/390-convertible">1968 STINGRAY</a><a href="/mv-bat">x</a>`, "https://www.motorvault.com/", "motor_vault"), [gtx]);
+});
+
 Deno.test("Garage Kept Motors: the sitemap's second run of numbers is its sold cars, and they are left out", () => {
   const u = (n: number) => `https://www.garagekeptmotors.com/used-vehicle-1968-chevrolet-camaro-c-${n}/`, xml = [14, 204, 3529, 1, 2, 3528].map((n) => `<loc>${u(n)}</loc>`).join("");
   assertEquals(ownListings(xml, "https://www.garagekeptmotors.com/sitemap.xml", "garage_kept_motors"), [14, 204, 3529].map(u));
