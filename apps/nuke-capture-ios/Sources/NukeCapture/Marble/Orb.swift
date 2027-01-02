@@ -32,7 +32,7 @@ final class Orb {
     var over: Car?
 
     /// Sentences stand in it, not keys or marks: the glass is darker then, so they can be read over a page of text.
-    var reads: Bool { face == .may || face == .done || face == .ask && (!typing || !waiting.isEmpty) }
+    var reads: Bool { face == .may || face == .done || face == .tools && car != nil || face == .ask && (!typing || !waiting.isEmpty) }
 
     // What it asks of the screen behind it. Each is taken by the screen it is for.
     var find: String?
@@ -40,6 +40,9 @@ final class Orb {
     var go: String?
 
     private(set) var mine: OrbMine?
+    /// What is known of the car it is about, and of those before it while the app runs.
+    private(set) var known: [String: OrbRead] = [:]
+    private(set) var unread: String?
     private(set) var trouble: String?
     private(set) var computer: ChatComputer?
     /// A question for the app's own agent, for someone whose computer does not answer here.
@@ -55,9 +58,10 @@ final class Orb {
     func pullOut() { if stage == .docked { cameFromDock = true; stage = .loose } }
     func dock() { phoneKeys = false; stage = .docked; keep(true) }
     func float() { phoneKeys = false; stage = .loose; cameFromDock = false; keep(false) }
-    func open(_ face: Face = .ask) {
+    /// Over a car, or with one car before it, it opens with that car; else with its keys.
+    func open() {
         if stage == .docked { cameFromDock = true }
-        if stage != .open { self.face = face; car = over ?? OrbCars.page(); if thread.messages.isEmpty { typing = true } }
+        if stage != .open { car = over ?? OrbCars.front(); face = car == nil ? .ask : .tools; if thread.messages.isEmpty { typing = true } }
         over = nil; stage = .open
     }
     /// Back to where it was opened from.
@@ -77,7 +81,7 @@ final class Orb {
     /// What only the phone can do: move the screen behind the orb.
     func show(_ ability: String, car: Car?, args: OrbArgs) {
         switch ability {
-        case "show_cars": find = args.words; go = "cars"
+        case "show_cars": find = args.words; go = "cars"; self.car = nil
         case "open_car": if let car { visit = car; go = "market" }
         case "go": go = args.place
         default: break
@@ -92,6 +96,13 @@ final class Orb {
         guard computer != nil else { handOver = said; return }
         typing = false
         Task { await thread.send(said) }
+    }
+
+    /// What is kept on this car, read from rows at once: no agent, signed in or not.
+    func learn(_ car: Car) async {
+        guard known[car.id] == nil else { return }
+        unread = nil
+        do { if let read = try await OrbWire.known(car.id) { known[car.id] = read } else { unread = car.id } } catch { if !Task.isCancelled { unread = car.id } }
     }
 
     func ask(_ question: String) { face = .ask; words = question; send() }
@@ -131,10 +142,16 @@ final class Orb {
 
     /// The screen as the agent is told of it: where they are, which car, and what the phone can show.
     struct Screen: Encodable { let place: String; let car: Car?; let can: [String] }
-    var screen: Screen { Screen(place: "the iPhone app, \(place)", car: car ?? OrbCars.page(), can: ["show_cars", "open_car", "go"]) }
+    var screen: Screen { Screen(place: "the iPhone app, \(place)", car: car ?? OrbCars.front(), can: ["show_cars", "open_car", "go"]) }
 }
 
 // MARK: The rows
+
+/// One car in the orb's words (`orb_car_read`), the most telling first.
+struct OrbRead: Decodable, Equatable, Sendable {
+    struct Say: Decodable, Equatable, Sendable { let key: String, says: String }
+    let name: String?, says: [Say], url: String?, ask_seller: String?
+}
 
 struct OrbArgs: Codable, Equatable, Hashable, Sendable {
     var words: String?, place: String?, on: Bool?, to: String?, subject: String?, body: String?
@@ -180,6 +197,7 @@ enum OrbWire {
     static func did(_ id: String, _ ability: String, _ car: String?, _ args: OrbArgs) async throws {
         try await SupabaseService.client.rpc("orb_did", params: Did(p_id: id, p_ability: ability, p_vehicle: car, p_args: args)).execute()
     }
+    static func known(_ car: String) async throws -> OrbRead? { try await SupabaseService.client.rpc("orb_car_read", params: ["p_car": car]).execute().value }
     static func allow(_ ability: String, _ rule: String) async throws {
         try await SupabaseService.client.rpc("orb_allow", params: ["p_ability": ability, "p_rule": rule]).execute()
     }
@@ -202,6 +220,12 @@ enum OrbCars {
     }
     /// The car whose own page is open.
     static func page() -> Orb.Car? { seen(pages: true) { _ in true }.max { $0.1.width * $0.1.height < $1.1.width * $1.1.height }?.0 }
+
+    /// The one car before the person: the page that is open, or a card that fills the screen.
+    static func front() -> Orb.Car? {
+        page() ?? seen { _ in true }.filter { c in marks.allObjects.first { $0.window != nil }?.window.map { c.1.intersection($0.bounds).width * c.1.intersection($0.bounds).height > $0.bounds.width * $0.bounds.height * 0.3 } ?? false }
+            .max { $0.1.width * $0.1.height < $1.1.width * $1.1.height }?.0
+    }
 
     private static func seen(pages: Bool = false, _ fits: (CGRect) -> Bool) -> [(Orb.Car, CGRect)] {
         marks.allObjects.compactMap { mark in
