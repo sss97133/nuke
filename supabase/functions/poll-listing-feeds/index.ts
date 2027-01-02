@@ -30,7 +30,7 @@
 import { runCraigslistCards } from "./cards.ts";
 import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.ts";
 import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
-import { isWaitingCardsFeed, otherCraigslistRunActive, readWaitingCards, STOP_BEFORE_POLL_MS, waitingReadStopAt, type WaitingCardsReceipt } from "./waitingCards.ts";
+import { isWaitingCardsFeed, otherCraigslistRunActive, readWaitingCards, waitingReadStopAt, type WaitingCardsReceipt } from "./waitingCards.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { parse } from "https://esm.sh/parse5@7.3.0";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
@@ -1191,10 +1191,7 @@ export async function pollFirecrawlHtmlFeed(
       // aborts mid-enrichment on any listing taking 30-75s to extract,
       // reports an unknown request outcome and spends a retry. Retain the
       // existing allowance when enough time remains, instead of cutting it short.
-      // A waiting-card read gives up at the poll-craigslist minute rather than run on into that poll (waitingCards.ts).
-      timeout = setTimeout(() => controller.abort(), waitingCards
-        ? Math.max(1, Math.min(grant.timeout_ms, waitingStopAt + STOP_BEFORE_POLL_MS - Date.now()))
-        : grant.timeout_ms);
+      timeout = setTimeout(() => controller.abort(), grant.timeout_ms);
 
       const resp = await fetch(`${supabaseUrl}/functions/v1/ingest`, {
         method: "POST",
