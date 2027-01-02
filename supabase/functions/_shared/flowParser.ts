@@ -8,7 +8,7 @@
  */
 import { parse } from "https://esm.sh/parse5@7.3.0";
 
-export const FLOW_PARSER = "dealer_flow_v2";
+export const FLOW_PARSER = "dealer_flow_v3";
 
 export interface FlowSite {
   /** The listing path; group `id` (1 unless named) is the stock id. */
@@ -200,7 +200,7 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   const alt = (n: any) => tidy(attr(n, "alt") ?? "").toLowerCase(), nameKey = name.toLowerCase();
   const images = site.factsOnly ? [] : [...new Set([
     ...heads.filter((n) => attr(n, "property") === "og:image").map((n) => picture(attr(n, "content"), listingUrl)),
-    ...shots.filter((s) => s.at <= until).map(({ node: n }) => [n, picture(attr(n, "data-src") ?? attr(n, "src"), listingUrl)] as const)
+    ...shots.filter((s) => s.at <= until).map(({ node: n }) => [n, picture(attr(n, "data-src") ?? attr(n, "data-lazy") ?? attr(n, "src"), listingUrl)] as const)
       .filter(([n, u]) => u && (site.photos ? site.photos.test(u) : alt(n).includes(nameKey))).map(([, u]) => u),
   ].filter((u): u is string => !!u))].slice(0, 80);
 

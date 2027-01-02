@@ -124,7 +124,7 @@ Deno.test("two years, two cars' documents and a page with no name are refused", 
 Deno.test("every flow site: its own pages are identities, its list pages are not, and its pace is kept", () => {
   for (const [platform, d] of Object.entries(DEALERS)) {
     if (!("layout" in d) || d.layout !== "flow") continue;
-    assertEquals([dealerParserVersion(platform as never), dealerOwnLinks(platform as never)], ["dealer_flow_v2", true], platform);
+    assertEquals([dealerParserVersion(platform as never), dealerOwnLinks(platform as never)], ["dealer_flow_v3", true], platform);
     assertEquals(dealerListing(`https://${d.host}/`), null);
     if ("current" in d) assertEquals(dealerListing(d.current as string), null, platform);
     assertEquals("current" in d || !!(d.flow as { live?: RegExp }).live, true, `${platform} has no way to tell a car for sale`);
@@ -185,4 +185,17 @@ Deno.test("Mohr Imports: the gallery's pictures, and a spec line is not a descri
   const car = parseDealerListing(page(`<h1>2024 Porsche 911 S/T Heritage Design</h1><div>Offered at:</div><img src="${shot}" alt=""><img src="https://www.mohrimports.com/themes/default/images/logo.png">
 <div><b>Interior Color:</b> Classic Cognac Leather Upholstery w/Cloth Seat Inserts</div><p>This 2024 Porsche 911 S/T is one of 1,963 produced and was optioned with the Heritage Design Package.</p>`), "https://www.mohrimports.com/for-sale/porsche/2024-porsche-911-s-t-heritage-design/1830.html");
   assertEquals([car?.image_urls, car?.interior_color, car?.description], [[shot], "Classic Cognac Leather Upholstery w/Cloth Seat Inserts", "This 2024 Porsche 911 S/T is one of 1,963 produced and was optioned with the Heritage Design Package."]);
+});
+
+Deno.test("Cascio Motors: the price has no label of its own, and the next car's is under Similar vehicles", () => {
+  const url = "https://www.casciomotors.com/vehicle-details/used-1960-chevrolet-bel-air-custom--scottsdale-az-id-60266543";
+  const p = parseDealerListing(page(`<div>1960 Chevrolet Bel Air Custom</div><div>$52,000</div><h1>1960 Chevrolet Bel Air Custom</h1><div>400ci,</div><div>VIN</div><div>015110127370</div><div>Mileage</div><div>5,212</div><div>$52,000</div>
+<div>SIMILAR VEHICLES</div><div>2026 Porsche 911</div><div>$219,950</div>`), url);
+  assertEquals([p.price, p.mileage], [52000, 5212]);
+});
+
+Deno.test("The Shop Clubs: the gallery keeps each picture's address in data-lazy", () => {
+  const shot = "https://imagescf.dealercenter.net/320/240/202612-ee1ffe3ab1d64fc1a28d710f8a5a735d.jpg";
+  const p = parseDealerListing(page(`<h1>1965 BUICK RIVIERA</h1><div>$65,150</div><img alt="1965 BUICK RIVIERA" data-lazy="${shot}" src=""><div>Year</div><div>1965</div>`), "https://autogroup.theshopclubs.com/inventory/buick/riviera/952489/");
+  assertEquals([p.price, p.image_urls], [65150, [shot]]);
 });
