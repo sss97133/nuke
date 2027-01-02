@@ -14,7 +14,7 @@ export const FLOW_SITES = {
     flow: { path: /^\/vehicle-details\/[a-z0-9-]*-id-(\d+)\/?$/i, slash: false, usDealer: true } }),
   cascio_motors: site({ host: "www.casciomotors.com", slug: "casciomotors", event: "Cascio Motors", stock: digits, requestEveryMs: 10_000, pagesPerPoll: 3,
     current: "https://www.casciomotors.com/sitemap-vehicle.xml.gz",
-    flow: { path: /^\/vehicle-details\/[a-z0-9-]*-id-(\d+)\/?$/i, slash: false, usDealer: true } }),
+    flow: { path: /^\/vehicle-details\/[a-z0-9-]*-id-(\d+)\/?$/i, slash: false, usDealer: true, priceLine: /^(\$\d{1,3}(?:,\d{3})+)$/ } }),
   // Overfuel. The address ends in the VIN.
   city_of_cars: site({ host: "www.cityofcars.com", slug: "city-of-cars", event: "City of Cars", stock: /^[A-HJ-NPR-Z0-9]{5,17}$/i,
     current: "https://www.cityofcars.com/sitemap_inventory.xml",
