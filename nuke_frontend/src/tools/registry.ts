@@ -36,6 +36,7 @@ export const ARRIVALS: { id: Arrival; label: string }[] = [
 export const TOOLS: Tool[] = [
   { id: 'home', label: 'Home', gives: 'The door', to: '/', arrival: 'proof', shapes: ['mobile'], exact: true, doorOrder: 0 },
   { id: 'market', label: 'Market', gives: 'Prices, sources, and the live board', to: '/?tab=market', arrival: 'see', shapes: ['header', 'door'], tab: 'market', doorOrder: 1 },
+  { id: 'sources', label: 'Sources', gives: 'Every live source and what it has open', to: '/sources', arrival: 'read', shapes: ['header', 'door'], doorOrder: 12 },
   { id: 'feed', label: 'Feed', gives: 'Every record, with filters', to: '/?tab=feed', arrival: 'proof', shapes: ['header', 'door'], tab: 'feed', doorOrder: 1 },
   { id: 'search', label: 'Search', gives: 'A name, a VIN, or a URL', to: '/search', arrival: 'find', shapes: ['header', 'door'], doorOrder: 1 },
   { id: 'garage', label: 'Garage', gives: 'The records on this account', to: '/?tab=garage', arrival: 'keep', shapes: ['header', 'door'], tab: 'garage', doorOrder: 1 },
@@ -58,7 +59,6 @@ export const TOOLS: Tool[] = [
   { id: 'developers', label: 'Developers', gives: 'REST, MCP, and the extraction calls', to: '/developers', arrival: 'integrate', shapes: ['door'], doorOrder: 4 },
   { id: 'methodology', label: 'Methodology', gives: 'How a figure is produced', to: '/methodology', arrival: 'read', shapes: ['door'], doorOrder: 10 },
   { id: 'grades', label: 'Grades', gives: 'What a grade means', to: '/grades', arrival: 'read', shapes: ['door'], doorOrder: 11 },
-  { id: 'sources', label: 'Sources', gives: 'Where a row comes from', to: '/sources', arrival: 'read', shapes: ['door'], doorOrder: 12 },
   { id: 'compare', label: 'Compare', gives: 'Two records, side by side', to: '/compare', arrival: 'read', shapes: ['door'], doorOrder: 13 },
   { id: 'use', label: 'Use cases', gives: 'What the vault is for', to: '/use', arrival: 'read', shapes: ['door'], doorOrder: 14 },
 ];
