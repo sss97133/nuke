@@ -2296,12 +2296,15 @@ export default function SourcesBoard({
   scope,
   initialSource,
   houseMix = null,
+  liveBySource = null,
 }: {
   /** A make alone, or the map's drill scope. A family (or a model inside it) scopes the board through its sales
    *  (treemap_family_sales); a make alone has no per-house reader yet and keeps the all-makes board, labeled so. */
   scope?: string | SourcesScope | null;
   initialSource?: string | null;
   houseMix?: HouseMix | null;
+  /** Listings open now by source key, from the live tree; a source the tree does not know keeps the reader's count. */
+  liveBySource?: Record<string, number> | null;
 } = {}) {
   const [data, setData] = useState<SourcesBoardData | null>(null);
   const s: SourcesScope | null = typeof scope === 'string' ? { make: scope } : scope ?? null;
@@ -2344,6 +2347,8 @@ export default function SourcesBoard({
       window.clearInterval(timer);
     };
   }, []);
-  if (!data || !data.rows.length) return null;
-  return <SourcesBoardView data={data} scope={make} scoped={scoped} initialSource={initialSource} houseMix={houseMix} />;
+  const shown = useMemo(() => (data && liveBySource
+    ? { ...data, rows: data.rows.map((r) => ({ ...r, live: liveBySource[normKey(r.source)] ?? r.live })) } : data), [data, liveBySource]);
+  if (!shown || !shown.rows.length) return null;
+  return <SourcesBoardView data={shown} scope={make} scoped={scoped} initialSource={initialSource} houseMix={houseMix} />;
 }

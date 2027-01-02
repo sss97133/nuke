@@ -35,7 +35,7 @@ const Valuation = React.lazy(() => import('../pages/Valuation'));
 const McpAdvisor = React.lazy(() => import('../pages/McpAdvisor'));
 const UseCase = React.lazy(() => import('../pages/UseCase'));
 const Compare = React.lazy(() => import('../pages/Compare'));
-const SourcesBoard = React.lazy(() => import('../pages/market/SourcesBoard'));
+const SourcesSection = React.lazy(() => import('../pages/market/SourcesSection'));
 // Stacks: a page per stack, a path through the nine layers (case ledger §13.2)
 const StacksIndex = React.lazy(() => import('../pages/stacks/StacksIndex'));
 const OrderBookStack = React.lazy(() => import('../pages/stacks/OrderBookStack'));
@@ -230,8 +230,8 @@ export const DomainRoutes = () => {
         <Route path="/deal/:vehicleId" element={<DealRead />} />
         <Route path="/browse" element={<BrowseVehicles />} />
         <Route path="/live" element={<LiveFloor />} />
-        <Route path="/sources" element={<SourcesBoard />} />
-        <Route path="/sources/:source" element={<SourcesBoard />} />
+        <Route path="/sources" element={<SourcesSection />} />
+        <Route path="/sources/:source" element={<SourcesSection />} />
         <Route path="/valuation" element={<Valuation />} />
         <Route path="/mcp-advisor" element={<McpAdvisor />} />
         <Route path="/use" element={<UseCase />} />

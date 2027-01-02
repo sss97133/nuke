@@ -3379,7 +3379,8 @@ const IntakePage = lazy(() => import('./intake/IntakePage'));
 const FeedPage = lazy(() => import('../feed/components/FeedPage'));
 const MarketPulse = lazy(() => import('./market/MarketInventory'));
 const MarketWeekend = lazy(() => import('./market/MarketWeekend'));
-const SourcesBoard = lazy(() => import('./market/SourcesBoard'));
+const SourcesSection = lazy(() => import('./market/SourcesSection'));
+const SourcesLine = lazy(() => import('./market/SourcesLine'));
 const GarageTab = lazy(() => import('../components/garage/GarageTab'));
 
 type TabId = 'market' | 'garage' | 'feed';
@@ -3431,9 +3432,9 @@ export default function HomePage() {
   // navigator and source context, with stable keys so changing views does not
   // remount them or discard their local state.
   const marketPanels = [
-    <TreemapHomePage key="family-browser" embedded onBrowse={() => (document.querySelector('.market-sources') ?? document.querySelector('.market-explorer'))
+    <TreemapHomePage key="family-browser" embedded onBrowse={() => (document.querySelector('.live-sources, .market-sources') ?? document.querySelector('.market-explorer'))
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />,
-    <Suspense key="sources" fallback={<TabSkeleton label="Loading sources" />}><SourcesBoard scope={{
+    <Suspense key="sources" fallback={<TabSkeleton label="Loading sources" />}><SourcesSection scope={{
       make: searchParams.get('make'), family: searchParams.get('family'), familyName: searchParams.get('family_name'),
       model: searchParams.get('model') ?? searchParams.get('facet'),
     }} houseMix={sourcesRefresh.populations?.by_house ? { rows: sourcesRefresh.populations.by_house, clock: ledgerViewsClock(sourcesRefresh.refreshedAt) } : null} /></Suspense>,
@@ -3457,6 +3458,7 @@ export default function HomePage() {
 
       <Suspense fallback={<TabSkeleton />}>
         {weekend && <MarketWeekend />}
+        {activeTab === 'market' && !weekend && !searchParams.get('make') && <Suspense fallback={null}><SourcesLine /></Suspense>}
         {activeTab === 'market' && !weekend && (searchParams.get('view')==='sales' || searchParams.get('collection')==='listings'
           ? [marketPanels[2],marketPanels[0],marketPanels[1]] : marketPanels)}
         {activeTab === 'garage' && <GarageTab dashboard={garage} publishing={searchParams.get('publish') === 'concept'} />}

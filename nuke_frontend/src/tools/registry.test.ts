@@ -7,6 +7,7 @@ describe('tool registry', () => {
     const header = toolsFor('header').filter((tool) => !tool.session);
     expect(header.map((tool) => [tool.label, tool.to])).toEqual([
       ['Market', '/?tab=market'],
+      ['Sources', '/sources'],
       ['Feed', '/?tab=feed'],
       ['Search', '/search'],
       ['Garage', '/?tab=garage'],
