@@ -126,6 +126,18 @@ BEGIN
   -- back in stock
   PERFORM dealer_stock_seen(o, u || '12', now(), 'in_stock', 9000);
   ASSERT (SELECT left_at IS NULL AND last_seen_status = 'in_stock' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '12'), 'a car seen again is back';
+  -- evidence from before a complete read never brings back a car that read missed
+  INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, created_at, metadata)
+  VALUES (v, 'Test Dealer ZZ', u || '30', 'zz30', 'listing', 'active', now() - interval '2 days', '{}');
+  ASSERT (SELECT last_seen_status = 'gone' AND last_seen_at > now() - interval '3 days' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '30'), 'gone stays gone on older news';
+  UPDATE vehicle_events SET metadata = jsonb_build_object('last_checked_at', now() + interval '1 second') WHERE source_listing_id = 'zz30';
+  ASSERT (SELECT last_seen_status = 'in_stock' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '30'), 'and comes back on newer news';
+  DELETE FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '30';
+  -- a row written today about a page read long ago is not a sighting of today
+  INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, metadata)
+  VALUES (v, 'Test Dealer ZZ', u || 'kept', 'zzkept', 'listing', 'active', '{"source_observed_at":"2025-05-01T00:00:00Z"}');
+  ASSERT (SELECT last_seen_at = '2025-05-01T00:00:00Z' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'kept'), 'the page''s clock, not ours';
+  DELETE FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'kept';
   -- an older sighting never overwrites a newer one
   PERFORM dealer_stock_seen(o, u || '12', now() - interval '60 days', 'sold', 1);
   ASSERT (SELECT last_price = 9000 AND last_seen_status = 'in_stock' AND first_seen_at < now() - interval '59 days' FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '12'), 'old news changes only the first day';

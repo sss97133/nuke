@@ -150,7 +150,8 @@ ALTER TABLE public.dealer_inventory_seen
   ADD COLUMN IF NOT EXISTS last_price numeric,
   ADD COLUMN IF NOT EXISTS price_changes integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS left_at timestamptz,
-  ADD COLUMN IF NOT EXISTS left_basis text;
+  ADD COLUMN IF NOT EXISTS left_basis text,
+  ADD COLUMN IF NOT EXISTS status_at timestamptz;
 ALTER TABLE public.dealer_inventory_seen DROP CONSTRAINT IF EXISTS dealer_inventory_seen_last_seen_status_check;
 ALTER TABLE public.dealer_inventory_seen ADD CONSTRAINT dealer_inventory_seen_last_seen_status_check
   CHECK (last_seen_status IN ('in_stock', 'sold', 'gone', 'unknown'));
@@ -160,6 +161,7 @@ COMMENT ON COLUMN public.dealer_inventory_seen.last_price IS 'Newest asking pric
 COMMENT ON COLUMN public.dealer_inventory_seen.price_changes IS 'How many times a newer read gave a different asking price.';
 COMMENT ON COLUMN public.dealer_inventory_seen.left_at IS 'When the car was first known to have left the dealer''s stock. An upper bound: the day it was noticed. Null on a car already sold when first read, or not seen for 90 days before the read that missed it.';
 COMMENT ON COLUMN public.dealer_inventory_seen.left_basis IS 'stated = the page or listing says sold or ended; not_in_full_read = missing from a complete read of the dealer''s stock.';
+COMMENT ON COLUMN public.dealer_inventory_seen.status_at IS 'When last_seen_status was true: the sighting that said it, or the complete read that missed the car. Older evidence never changes the status. Null on rows from early 2026: last_seen_at stands in.';
 
 -- The 1,389 rows already here were read between 2025-12-14 and 2026-02-17 and never again: nobody knows whether those cars are still
 -- for sale, so they stop counting as in stock until the dealer's site is read. Same key as new rows, so a car still there keeps its first day.
@@ -170,16 +172,17 @@ UPDATE public.dealer_inventory_seen d
                           THEN d.listing_url ELSE coalesce(public.dealer_listing_key(d.listing_url), d.listing_url) END
  WHERE d.last_seen_status = 'in_stock' AND d.last_seen_at < '2026-06-01';
 
--- One sighting of one car. Older sightings never overwrite newer ones; a car seen again after it left is back in stock.
+-- One sighting of one car. Older sightings never overwrite newer ones; a car seen again after it left is back in stock, but only by a
+-- sighting later than the read that missed it.
 CREATE OR REPLACE FUNCTION public.dealer_stock_seen(p_organization_id uuid, p_url text, p_seen_at timestamptz, p_status text,
   p_price numeric DEFAULT NULL, p_vehicle_id uuid DEFAULT NULL, p_first_at timestamptz DEFAULT NULL, p_left_at timestamptz DEFAULT NULL)
 RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS $$
   INSERT INTO dealer_inventory_seen AS d (dealer_id, listing_url, first_seen_at, last_seen_at, last_seen_status, seen_count, last_seen_source_url,
-                                          vehicle_id, first_price, last_price, left_at, left_basis)
+                                          vehicle_id, first_price, last_price, left_at, left_basis, status_at)
   SELECT p_organization_id, dealer_listing_key(p_url), least(p_seen_at, coalesce(p_first_at, p_seen_at)), p_seen_at, p_status, 1, p_url,
          p_vehicle_id, nullif(p_price, 0), nullif(p_price, 0),
          CASE WHEN p_status IN ('sold', 'gone') THEN p_left_at END,
-         CASE WHEN p_status IN ('sold', 'gone') THEN 'stated' END
+         CASE WHEN p_status IN ('sold', 'gone') THEN 'stated' END, p_seen_at
    WHERE p_organization_id IS NOT NULL AND dealer_listing_key(p_url) IS NOT NULL AND p_seen_at IS NOT NULL
   ON CONFLICT (dealer_id, listing_url) DO UPDATE SET
     first_seen_at = least(d.first_seen_at, EXCLUDED.first_seen_at),
@@ -189,11 +192,12 @@ RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public, pg_temp AS 
     price_changes = d.price_changes + (EXCLUDED.last_seen_at >= d.last_seen_at AND EXCLUDED.last_price IS DISTINCT FROM d.last_price
                                        AND EXCLUDED.last_price IS NOT NULL AND d.last_price IS NOT NULL)::int,
     last_price    = CASE WHEN EXCLUDED.last_seen_at >= d.last_seen_at THEN coalesce(EXCLUDED.last_price, d.last_price) ELSE coalesce(d.last_price, EXCLUDED.last_price) END,
-    last_seen_status = CASE WHEN EXCLUDED.last_seen_at >= d.last_seen_at AND EXCLUDED.last_seen_status <> 'unknown' THEN EXCLUDED.last_seen_status ELSE d.last_seen_status END,
-    left_at       = CASE WHEN EXCLUDED.last_seen_at < d.last_seen_at OR EXCLUDED.last_seen_status = 'unknown' THEN d.left_at
+    last_seen_status = CASE WHEN EXCLUDED.last_seen_at >= coalesce(d.status_at, d.last_seen_at) AND EXCLUDED.last_seen_status <> 'unknown' THEN EXCLUDED.last_seen_status ELSE d.last_seen_status END,
+    left_at       = CASE WHEN EXCLUDED.last_seen_at < coalesce(d.status_at, d.last_seen_at) OR EXCLUDED.last_seen_status = 'unknown' THEN d.left_at
                          WHEN EXCLUDED.last_seen_status = 'in_stock' THEN NULL ELSE coalesce(d.left_at, EXCLUDED.left_at) END,
-    left_basis    = CASE WHEN EXCLUDED.last_seen_at < d.last_seen_at OR EXCLUDED.last_seen_status = 'unknown' THEN d.left_basis
+    left_basis    = CASE WHEN EXCLUDED.last_seen_at < coalesce(d.status_at, d.last_seen_at) OR EXCLUDED.last_seen_status = 'unknown' THEN d.left_basis
                          WHEN EXCLUDED.last_seen_status = 'in_stock' THEN NULL ELSE coalesce(d.left_basis, EXCLUDED.left_basis) END,
+    status_at     = CASE WHEN EXCLUDED.last_seen_at >= coalesce(d.status_at, d.last_seen_at) AND EXCLUDED.last_seen_status <> 'unknown' THEN EXCLUDED.last_seen_at ELSE d.status_at END,
     last_seen_source_url = CASE WHEN EXCLUDED.last_seen_at >= d.last_seen_at THEN EXCLUDED.last_seen_source_url ELSE d.last_seen_source_url END,
     last_seen_at  = greatest(d.last_seen_at, EXCLUDED.last_seen_at)
 $$;
@@ -226,8 +230,9 @@ DECLARE v_seen timestamptz; v_st text; v_left timestamptz;
 BEGIN
   IF EXISTS (SELECT 1 FROM dealer_sites s WHERE s.host = dealer_site_host(NEW.source_url) AND s.organization_id = NEW.source_organization_id) THEN
     v_st := dealer_stock_event_status(NEW.event_status, NEW.ended_at, NEW.sold_at);
-    v_seen := greatest(NEW.created_at, safe_to_timestamptz(NEW.metadata ->> 'last_checked_at'), safe_to_timestamptz(NEW.metadata ->> 'source_observed_at'),
-                       NEW.ended_at, NEW.sold_at);
+    -- the page's own clocks; the day the row was written only when it has none
+    v_seen := coalesce(greatest(safe_to_timestamptz(NEW.metadata ->> 'last_checked_at'), safe_to_timestamptz(NEW.metadata ->> 'source_observed_at'),
+                                NEW.ended_at, NEW.sold_at), NEW.created_at);
     v_left := coalesce(NEW.ended_at, NEW.sold_at);
     -- A listing that turns sold or ended in this write left today; one already so when first read left on a day nobody knows.
     IF TG_OP = 'UPDATE' AND v_left IS NULL AND v_st IN ('sold', 'gone')
@@ -275,7 +280,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'why', 'short read', 'in_stock', v_in, 'seen_again', v_still, 'read', coalesce(cardinality(v_keys), 0));
   END IF;
   PERFORM dealer_stock_seen(v_org, u, p_read_at, 'in_stock') FROM unnest(v_urls) u;
-  UPDATE dealer_inventory_seen SET last_seen_status = 'gone', left_at = CASE WHEN last_seen_at >= p_read_at - interval '90 days' THEN p_read_at END, left_basis = 'not_in_full_read'
+  UPDATE dealer_inventory_seen SET last_seen_status = 'gone', left_at = CASE WHEN last_seen_at >= p_read_at - interval '90 days' THEN p_read_at END, left_basis = 'not_in_full_read', status_at = p_read_at
    WHERE dealer_id = v_org AND last_seen_status IN ('in_stock', 'unknown') AND last_seen_at < p_read_at AND dealer_site_host(listing_url) = dealer_site_host(p_host);
   GET DIAGNOSTICS v_gone = ROW_COUNT;
   UPDATE dealer_sites SET last_full_read_at = greatest(last_full_read_at, p_read_at) WHERE host = dealer_site_host(p_host);
