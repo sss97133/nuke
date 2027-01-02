@@ -7,7 +7,7 @@
  * badges and amounts must never be read as this car's. So everything but the gallery is read between the <h1> and the
  * spec table, and never inside a link.
  */
-import { parse } from "https://esm.sh/parse5@7.3.0";
+import { parse } from "https://esm.sh/parse5@8.1.1";
 
 export const MOTORS_PARSER = "dealer_motors_v1";
 

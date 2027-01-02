@@ -34,7 +34,7 @@ vm.runInNewContext(compile(readFileSync(new URL('../supabase/functions/_shared/e
 const loadShared = (path, imports = {}) => {
   const loaded = { exports: {} };
   vm.runInNewContext(compile(readFileSync(new URL(`../supabase/functions/${path}`, import.meta.url), 'utf8')), { exports: loaded.exports, module: loaded, URL, TextEncoder,
-    require(name) { if (name === 'https://esm.sh/parse5@7.3.0') return { parse }; if (imports[name]) return imports[name]; throw new Error(`Unexpected ${path} import ${name}`); } });
+    require(name) { if (name === 'https://esm.sh/parse5@8.1.1') return { parse }; if (imports[name]) return imports[name]; throw new Error(`Unexpected ${path} import ${name}`); } });
   return loaded.exports;
 };
 const motorsParser = loadShared('_shared/motorsParser.ts');
@@ -263,7 +263,7 @@ export function fixture(options = {}) {
     setTimeout: (callback, ms) => { if (callback.toString().includes('abort')) return 0; advance(ms); callback(); return 0; }, clearTimeout() {},
     Deno: { env: { get: key => key === 'SUPABASE_URL' ? 'https://database.invalid' : 'synthetic-service-key' }, serve: fn => { serve = fn; } },
     require(name) {
-      if (name === 'https://esm.sh/parse5@7.3.0') return { parse };
+      if (name === 'https://esm.sh/parse5@8.1.1') return { parse };
       if (name.includes('supabase-js')) return { createClient: (url,key,options) => options?.global?.fetch ? createClient(url,key,options) : db };
       if (name.endsWith('/ledger.ts')) return { ...ledger,
         createIntakeBudget: (throttle, start) => ledger.createIntakeBudget(throttle, start, runtimeDate.now) };

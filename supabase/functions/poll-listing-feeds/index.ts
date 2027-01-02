@@ -32,7 +32,7 @@ import { cardPriority, readCardHints, type CardPriority } from "./cardPriority.t
 import { countPreferred, orderByTaste, readUrlTaste, type TasteSummary } from "./taste.ts";
 import { isWaitingCardsFeed, otherCraigslistRunActive, readWaitingCards, waitingReadStopAt, type WaitingCardsReceipt } from "./waitingCards.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { parse } from "https://esm.sh/parse5@7.3.0";
+import { parse } from "https://esm.sh/parse5@8.1.1";
 import { firecrawlScrape } from "../_shared/firecrawl.ts";
 import { firecrawlGate, ALLOWANCE_EXHAUSTED } from "../_shared/firecrawlGate.ts";
 import { archiveFetch, isAwsWafChallengeHtml, isGarbageHtml } from "../_shared/archiveFetch.ts";

@@ -6,7 +6,7 @@
  * Every page also shows other cars, menus and forms. So lines inside nav, footer and form are not read, and reading stops at
  * the site's own "similar cars" line. Two different values for one label make that field unknown; two years refuse the page.
  */
-import { parse } from "https://esm.sh/parse5@7.3.0";
+import { parse } from "https://esm.sh/parse5@8.1.1";
 
 export const FLOW_PARSER = "dealer_flow_v4";
 

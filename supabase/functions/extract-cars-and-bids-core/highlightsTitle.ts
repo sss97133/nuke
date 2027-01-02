@@ -1,4 +1,4 @@
-import { parse, type DefaultTreeAdapterMap } from "https://esm.sh/parse5@7.3.0";
+import { parse, type DefaultTreeAdapterMap } from "https://esm.sh/parse5@8.1.1";
 import { validateVINChecksum } from "../_shared/intelligence-layer.ts";
 
 type Element = DefaultTreeAdapterMap["element"];
