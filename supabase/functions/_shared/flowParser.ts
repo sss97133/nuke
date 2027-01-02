@@ -8,7 +8,7 @@
  */
 import { parse } from "https://esm.sh/parse5@7.3.0";
 
-export const FLOW_PARSER = "dealer_flow_v3";
+export const FLOW_PARSER = "dealer_flow_v4";
 
 export interface FlowSite {
   /** The listing path; group `id` (1 unless named) is the stock id. */
@@ -172,7 +172,10 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
   if (!Number.isInteger(year) || year < 1886 || year > new Date().getUTCFullYear() + 2 || !make) throw Error("dealer_identity_incomplete");
   const stated = [...name.matchAll(/(?:^|\s)((?:19|20)\d{2})(?=\s|$)/g)].map((m) => Number(m[1]));
   if (stated.length && !stated.includes(year)) throw Error("dealer_identity_conflict");
-  const tabled = one(labels.model), model = tabled ?? headed?.model ?? null;
+  const tabled = one(labels.model);
+  // A Model row that leaves out "replica" would pass a copy off as the real car; the name says it.
+  const copy = /\b(?:replica|recreation|tribute|clone|continuation|kit car)\b/i, understated = !!tabled && copy.test(name) && !copy.test(tabled) && !!headed;
+  const model = (understated ? null : tabled) ?? headed?.model ?? null;
   if (!model) throw Error("dealer_identity_incomplete");
 
   // The state is the car's own line; a menu or another car's card says it inside a link.
@@ -206,10 +209,10 @@ export function parseFlowPage(html: string, listingUrl: string, site: FlowSite, 
 
   // "97,331 miles" under the name, with no label of its own.
   const bare = own.filter((l) => !l.linked && /^\d{1,3}(?:,\d{3})*\s*(?:mi|miles)$/i.test(l.text)).map((l) => l.text);
-  const miles = (one(labels.mileage) ?? one(bare))?.match(/^([\d,]+)(?:\s*(?:mi|miles)\b.*)?$/i)?.[1].replaceAll(",", "");
+  const miles = (one(labels.mileage) ?? one(bare))?.match(/^(?:exempt\s*-\s*)?([\d,]+)(?:\s*(?:mi|miles)\b.*)?$/i)?.[1].replaceAll(",", "");
   const vin = (labels.vin ?? []).map((v) => v.replace(/\s+/g, "").toUpperCase()).filter((v) => /^[A-HJ-NPR-Z0-9]{5,17}$/.test(v) && /\d/.test(v)), location = one(labels.location);
   return {
-    year, make, model, model_basis: tabled ? "spec_table" : "page_heading", vin: one(vin), description, price_text, converted, state, on_hold: says(HOLD),
+    year, make, model, model_basis: tabled && !understated ? "spec_table" : "page_heading", vin: one(vin), description, price_text, converted, state, on_hold: says(HOLD),
     mileage: miles && Number(miles) > 0 ? Number(miles) : null, engine: one(labels.engine), transmission: one(labels.transmission), body_style: one(labels.body),
     color: one(labels.exterior_color), interior_color: one(labels.interior_color), location, in_us: !!location && US_PLACE.test(location), seller_name: null,
     images, source_attributes: { ...labels, heading: name, ...(offer ? { offer } : {}) } as Record<string, unknown>,

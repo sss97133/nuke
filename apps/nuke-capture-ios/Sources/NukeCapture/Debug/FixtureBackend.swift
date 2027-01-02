@@ -1009,6 +1009,7 @@ enum FixtureBackend {
             return ok(GarageCardFixtures.profileRead(args["p_vehicle_id"] as? String ?? ""))
         case "vehicle_statements" where scenario == "garage-cards": return ok(GarageCardFixtures.statements)
         case "vehicle_statements": return ok("null")
+        case "orb_car_read": return ok(#"{"name":"1989 Porsche 911","says":[{"key":"bid","says":"Bid is at $41,000. Estimated to end between $52,000 and $61,000."},{"key":"not_said","says":"The ad doesn't mention rust."}],"url":"https://example.com/lot","ask_seller":"Hi, is the 1989 Porsche 911 still available?"}"#)
         case "vehicle_owner_words": return ok("[]")
         case "vehicle_place_states" where PlaceFixtures.isOn: return ok(PlaceFixtures.body)
         case "card_print_credit": return CardImprintFixtures.receipt(args)

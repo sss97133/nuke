@@ -124,7 +124,7 @@ BEGIN
   SELECT * INTO r FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '22';
   ASSERT r.last_seen_status = 'gone' AND r.left_at IS NULL, 'no leaving day when nobody looked';
   SELECT * INTO r FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '21';
-  ASSERT r.last_seen_status = 'in_stock' AND r.first_seen_at < now() - interval '299 days' AND r.last_seen_source_url = 'http://www.testdealer-zz.com/cars/21#photos', 'still there, with its first day and the address as read';
+  ASSERT r.full_read_at = now() AND r.last_seen_status = 'in_stock' AND r.first_seen_at < now() - interval '299 days' AND r.last_seen_source_url = 'http://www.testdealer-zz.com/cars/21#photos', 'still there, with its first day and the address as read';
   DELETE FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || '21';
   -- back in stock
   PERFORM dealer_stock_seen(o, u || '12', now(), 'in_stock', 9000);
@@ -183,6 +183,13 @@ BEGIN
   ASSERT (SELECT string_agg(listing_url, ',') FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url IN (k || 'wrong', k || 'right')) = k || 'right', 'one page, the right one';
   DELETE FROM vehicle_events WHERE source_listing_id IN ('zzw1', 'zzs1');
   ASSERT (SELECT string_agg(listing_url, ',') FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url IN (k || 'right', k || 'shared')) = k || 'shared', 'the page another listing names stays';
+  ASSERT dealer_listing_key('HTTPS://WWW.Dealer-X.com/Cars/A1/?p=B#top') = 'https://dealer-x.com/Cars/A1/?p=B' AND dealer_listing_key('https://Dealer-X.com/') = 'https://dealer-x.com'
+     AND dealer_listing_key('not a url') = 'not a url', 'host case is one host, path case is kept';
+  INSERT INTO vehicle_events (vehicle_id, source_platform, source_url, source_listing_id, event_type, event_status, metadata) VALUES (v, 'Test Dealer ZZ', u || 'seen', 'zzseen', 'listing', 'active', '{}');
+  UPDATE dealer_inventory_seen SET full_read_at = (SELECT last_full_read_at FROM dealer_sites WHERE host = 'testdealer-zz.com') WHERE dealer_id = o AND listing_url = k || 'seen';
+  DELETE FROM vehicle_events WHERE source_listing_id = 'zzseen';
+  ASSERT EXISTS (SELECT 1 FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'seen'), 'a page the latest complete read saw stays';
+  DELETE FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'seen';
   DELETE FROM vehicle_events WHERE source_listing_id = 'zzs2';
   ASSERT NOT EXISTS (SELECT 1 FROM dealer_inventory_seen WHERE dealer_id = o AND listing_url = k || 'shared'), 'and goes with the last one';
   -- a page that does not say stays unstated until a complete read

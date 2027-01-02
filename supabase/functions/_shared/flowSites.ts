@@ -20,7 +20,8 @@ export const FLOW_SITES = {
     current: "https://www.cityofcars.com/sitemap_inventory.xml",
     flow: { path: /^\/inventory\/[a-z0-9.-]+-([A-HJ-NPR-Z0-9]{5,17})\/?$/i, slash: false, usDealer: true } }),
   // All Auto Network. The plain page leaves its table empty and prints the car, price, stock number or "(Sold)" in the title.
-  garage_kept_motors: site({ host: "www.garagekeptmotors.com", slug: "garage-kept-motors", event: "Garage Kept Motors", stock: digits,
+  // Its sitemap opens with the 196 cars for sale in number order, then starts again at 1 with 3,200 sold ones (2027-01-02).
+  garage_kept_motors: site({ host: "www.garagekeptmotors.com", slug: "garage-kept-motors", event: "Garage Kept Motors", stock: digits, forSaleFirst: true,
     flow: { path: /^\/used-vehicle-[a-z0-9-]+-c-(\d+)\/?$/i, slash: true, usDealer: true, title: /^used\s+(.+?)\s+for sale\b/i, live: /for sale \(\$[\d,]+\)/i } }),
   // The same provider. Its sitemap keeps some 400 pages, most of them sold, and the title says which.
   autosport_designs: site({ host: "www.autosportdesigns.com", slug: "autosport-designs", event: "Autosport Designs", stock: digits,
@@ -34,7 +35,7 @@ export const FLOW_SITES = {
     flow: { path: /^\/inventory\/(v-[a-z0-9-]+)\/?$/i, slash: false, usDealer: true, factsOnly: true, live: /^(?:\$[\d,]+|inquire for price)/i } }),
   // AutoManager. robots.txt asks for thirty seconds between requests.
   motorcars_international: site({ host: "www.motorcars-intl.com", slug: "motorcars-international", event: "Motorcars International", stock: /^[0-9a-f]{32}$/, requestEveryMs: 30_000, pagesPerPoll: 1,
-    flow: { path: /^\/vehicle-details\/[a-z0-9-]*-([0-9a-f]{32})\/?$/, slash: false, usDealer: true, live: /^(?:(?:internet|showroom) price|please call for price)/i, photos: /automanager/ } }),
+    flow: { path: /^\/vehicle-details\/[a-z0-9-]*-([0-9a-f]{32})\/?$/, slash: false, usDealer: true, live: /^(?:(?:internet|showroom) price|please call for (?:our )?price)/i, photos: /automanager/ } }),
   // DealerCenter.
   the_shop_clubs: site({ host: "autogroup.theshopclubs.com", slug: "the-shop-clubs", event: "The Shop Clubs", stock: slug,
     current: "https://autogroup.theshopclubs.com/inventory_usedcars-sitemap.xml",

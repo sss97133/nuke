@@ -6,10 +6,23 @@ SET LOCAL statement_timeout = '9s';
 SET LOCAL lock_timeout = '5s';
 SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'dealer-stock-link';
 DROP VIEW IF EXISTS public.dealer_stock;
+COMMIT;
+-- each busy table in a transaction of its own: dropping a trigger stops every read of the table until the commit
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
 DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock_retire ON public.vehicle_events;
 DROP TRIGGER IF EXISTS trg_vehicle_events_dealer_stock ON public.vehicle_events;
 DROP TRIGGER IF EXISTS trg_vehicle_events_name_site_dealer ON public.vehicle_events;
+COMMIT;
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
 DROP TRIGGER IF EXISTS dealer_sites_from_organization ON public.organizations;
+COMMIT;
+BEGIN;
+SET LOCAL statement_timeout = '9s';
+SET LOCAL lock_timeout = '5s';
 DROP FUNCTION IF EXISTS public.vehicle_events_dealer_stock(), public.vehicle_events_dealer_stock_retire(), public.vehicle_events_name_site_dealer(), public.dealer_sites_from_organization(),
   public.dealer_stock_link_tick(integer), public.dealer_sites_from_sources(), public.dealer_stock_close(text,text[],timestamptz),
   public.dealer_stock_seen(uuid,text,timestamptz,text,numeric,uuid,timestamptz,timestamptz), public.dealer_stock_event_status(text,timestamptz,timestamptz), public.dealer_stock_event_seen_at(jsonb,timestamptz,timestamptz,timestamptz);
