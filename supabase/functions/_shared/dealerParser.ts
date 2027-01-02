@@ -1,4 +1,4 @@
-import { parse } from "https://esm.sh/parse5@7.3.0";
+import { parse } from "https://esm.sh/parse5@8.1.1";
 import { MOTORS_PARSER, parseMotorsPage } from "./motorsParser.ts";
 import { FLOW_PARSER, parseFlowPage, type FlowSite } from "./flowParser.ts";
 import { FLOW_SITES } from "./flowSites.ts";

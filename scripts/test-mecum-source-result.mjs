@@ -2,7 +2,7 @@
 // Actual existing-owner pure code; synthetic fixtures only in the repository.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createHash, generateKeyPairSync, sign as signWith, webcrypto } from 'node:crypto';
 // Signed-in sessions as Auth issues them since 2026-10-14: ES256, verified against the project JWKS.
@@ -15,8 +15,11 @@ import { runInNewContext } from 'node:vm';
 const require = createRequire(resolve('nuke_frontend/package.json'));
 const ts = require('typescript');
 const { parse: parseHtml } = require('parse5');
-assert.equal(JSON.parse(readFileSync(resolve(dirname(require.resolve('parse5')), '../../package.json'), 'utf8')).version,
-  '7.3.0', 'Installed parser matches the pinned edge import');
+// parse5 7 resolves to dist/cjs/index.js, 8 to dist/index.js and exports only '.', so walk up to its own package.json.
+let parse5Dir = dirname(require.resolve('parse5'));
+while (parse5Dir !== dirname(parse5Dir) && (!existsSync(resolve(parse5Dir, 'package.json')) || JSON.parse(readFileSync(resolve(parse5Dir, 'package.json'), 'utf8')).name !== 'parse5')) parse5Dir = dirname(parse5Dir);
+assert.equal(JSON.parse(readFileSync(resolve(parse5Dir, 'package.json'), 'utf8')).version,
+  '8.1.1', 'Installed parser matches the pinned edge import');
 const owner = 'supabase/functions/extract-mecum/index.ts';
 const source = readFileSync(owner, 'utf8');
 const ast = ts.createSourceFile(owner, source, ts.ScriptTarget.Latest, true);
@@ -264,7 +267,7 @@ function previewFixture(options = {}) {
       Deno: { env: { get: key => env[key] }, serve: callback => handlers.set(name, callback) },
       require: specifier => {
         if (specifier.startsWith('https://esm.sh/@supabase/supabase-js@')) return { createClient: () => supabase };
-        if (specifier === 'https://esm.sh/parse5@7.3.0') return { parse: parseHtml };
+        if (specifier === 'https://esm.sh/parse5@8.1.1') return { parse: parseHtml };
         if (specifier === '../_shared/archiveFetch.ts') return load('archive');
         if (specifier === './snapshotStorageBody.ts') return load('snapshotStorageBody');
         if (specifier === '../_shared/snapshotStorageBody.ts') return load('snapshotStorageBody');

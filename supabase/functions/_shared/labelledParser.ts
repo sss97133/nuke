@@ -5,7 +5,7 @@
  * Every one of these pages also shows other cars. So a value is read only from a label this file knows, never inside a
  * link's card, and the price only between the <h1> and the first label, or from the table's own Price row.
  */
-import { parse } from "https://esm.sh/parse5@7.3.0";
+import { parse } from "https://esm.sh/parse5@8.1.1";
 
 export const LABELLED_PARSER = "dealer_labelled_v1";
 

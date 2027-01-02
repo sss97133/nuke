@@ -29,7 +29,7 @@ import { lotId, lotMovedToAnotherCar, queueStatedResults, RESULT_PRIORITY, settl
 import { mileageFromMecumMarkdown } from "./markdownMileage.ts";
 import { mecumAuctionEndDate } from "./auctionEndDate.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { parse as parseHtml } from "https://esm.sh/parse5@7.3.0";
+import { parse as parseHtml } from "https://esm.sh/parse5@8.1.1";
 import { archiveFetch, readArchivedPage } from "../_shared/archiveFetch.ts";
 import { qualityGate } from "../_shared/extractionQualityGate.ts";
 import { cleanVehicleFields } from "../_shared/pollutionDetector.ts";

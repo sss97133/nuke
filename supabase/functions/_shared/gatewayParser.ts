@@ -1,4 +1,4 @@
-import { parse } from "https://esm.sh/parse5@7.3.0";
+import { parse } from "https://esm.sh/parse5@8.1.1";
 
 export const GATEWAY_PARSER = "gateway_jsonld_v1";
 export function gatewayListing(url: string): { url: string; id: string } | null {
